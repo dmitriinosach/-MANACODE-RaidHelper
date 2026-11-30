@@ -22,8 +22,6 @@ local MIN_W = 10
 local CB_H = 8
 local CB_TXT_EM = 2
 local CB_ROW_K = 1.15
-local SPELL_PT = 6
-local FOCUS_SPELL_PT = 7
 local CB_BG_A = 0.35
 local ZOOM_K = 1.6
 local SIZE_MIN, SIZE_MAX, SIZE_STEP, SIZE_DEFAULT = 80, 160, 10, 100
@@ -36,7 +34,18 @@ local NICK_MIN = 18
 local NICK_GAP = 1
 local PAD = 1
 local NICK_TRIES = 3
-local PARTS = { 6, 1, 2, 3, 4, 5 }
+local PARTS = { 6, 1, 2, 3, 5, 7 }
+local RING_D = 15
+local RING_FOCUS_D = 21
+local RING_ICON_K = 0.6
+local RING_GAP = 2
+local AMT_PT = 7
+local RING_TGT_PT = 8
+local RING_FOCUS_TGT_PT = 10
+local RING_ARC_A = 0.7
+local PLATE_PAD = 2
+local AIM_ICON = 1130
+local RING_DISC = "Interface\\AddOns\\" .. ns.ADDON .. "\\art\\replay\\disc128"
 local FONT_PREFIX = "HTP_FailWatchRepLabel"
 local V = { stats = { mana = 0, casts = 0, rage = 0, hidden = 0 } }
 ns.ReplayUnitsView = V
@@ -118,10 +127,11 @@ local function PrepNick(fig, big)
     local role = RoleOf(fig)
     local y = floor((fig.top or 0) + ns.ReplayLayersView.BadgesUp(fig) + NICK_GAP + 0.5)
     local w = floor(max(NICK_MIN * st.k, (fig.uw or 0) * (big and NICK_FOCUS_W or NICK_W)) + 0.5)
-    if fig.nkName ~= fig.name or fig.nkS ~= size or fig.nkWide ~= w or fig.nkBig ~= big or fig.nkRoleOn ~= role
+    local text = fig.nick or fig.name
+    if fig.nkName ~= text or fig.nkS ~= size or fig.nkWide ~= w or fig.nkBig ~= big or fig.nkRoleOn ~= role
         or fig.nkGen ~= st.gen then
-        fig.nkName, fig.nkS, fig.nkWide, fig.nkBig, fig.nkGen, fig.nkY = fig.name, size, w, big, st.gen, nil
-        fig.nkTxt = fig.name or ""
+        fig.nkName, fig.nkS, fig.nkWide, fig.nkBig, fig.nkGen, fig.nkY = text, size, w, big, st.gen, nil
+        fig.nkTxt = text or ""
         Kit.Text(fs, big and "sem.rep.focusText" or "sem.rep.nick")
         local icon = role and size + ROLE_PAD or 0
         fig.nkH = max(size, icon)
@@ -161,11 +171,18 @@ end
 function V.Focus(name)
     st.focus = name
 end
+local quiet = {}
+function V.SetQuiet(q)
+    quiet = q or {}
+end
+function V.Quiet(k)
+    return quiet[k] == true
+end
 local function Pct(fig)
     if fig.mpPct then return fig.mpPct end
     local fs = fig:CreateFontString(nil, "OVERLAY")
-    fs:SetJustifyH("LEFT")
-    Kit.Text(fs, fig.mpTok or "sem.rep.mana")
+    fs:SetJustifyH("CENTER")
+    Kit.Text(fs, "sem.rep.pct")
     fs:Hide()
     fig.mpPct = fs
     return fs
@@ -185,7 +202,6 @@ local function EnsureMana(fig, token)
     if fig.mpTok ~= token then
         fig.mpTok = token
         Kit.Tint(fig.mpFill, token)
-        if fig.mpPct then Kit.Text(fig.mpPct, token) end
     end
 end
 local function PrepMana(fig, v, big, token)
@@ -205,7 +221,7 @@ local function PrepMana(fig, v, big, token)
         if big then
             local fs = Pct(fig)
             fs:ClearAllPoints()
-            fs:SetPoint("LEFT", bg, "RIGHT", 2, 0)
+            fs:SetPoint("CENTER", bg, "CENTER", 0, 0)
         end
     end
     local q = floor(v * Q + 0.5)
@@ -354,29 +370,6 @@ local function ShowAction(fig, on)
         Vis(fig.cbFill, fill)
     end
 end
-local function PrepSpell(fig, id, top, big)
-    if not fig.cbName then fig.cbName = Label(fig, "CENTER") end
-    local size = Sized(fig.cbName, big and FOCUS_SPELL_PT or SPELL_PT, "cbNameSize", fig)
-    if fig.cbNameY ~= top then
-        fig.cbNameY = top
-        fig.cbName:ClearAllPoints()
-        fig.cbName:SetPoint("TOP", fig, "CENTER", 0, top)
-    end
-    local w = max(fig.cbW + fig.cbIconW + GAP, Px(BIG_W) * 2, floor((fig.uw or 0) * NICK_FOCUS_W + 0.5))
-    if fig.cbNameW ~= w or fig.cbNameId ~= id or fig.cbNameS ~= size then
-        fig.cbNameW, fig.cbNameId, fig.cbNameS = w, id, size
-        fig.cbName:SetWidth(w)
-        fig.cbNameText = ns.SpellName(id)
-        fig.cbName:SetText(fig.cbNameText)
-        fig.cbNameTW = min(w, fig.cbName:GetStringWidth() or w)
-    end
-    return top - size
-end
-local function ShowSpell(fig, on)
-    if not fig.cbName or (fig.cbNameOn or false) == on then return end
-    fig.cbNameOn = on
-    Vis(fig.cbName, on)
-end
 local shortId = {}
 local function BossShort(key)
     if key == nil or key == "" then return nil end
@@ -417,7 +410,22 @@ local function TargetName(scene, target)
     end
     return nil, nil, true
 end
-local function PrepTarget(fig, scene, target, top, big)
+local function Plate(fig, key)
+    local tex = fig[key]
+    if not tex then
+        tex = fig:CreateTexture(nil, "ARTWORK")
+        tex:SetTexture(WHITE)
+        Kit.Tint(tex, "sem.rep.labelBg")
+        tex:Hide()
+        fig[key] = tex
+    end
+    return tex
+end
+local function AmtText(amt, heal)
+    local r, g, b = Kit.Color(heal and "sem.rep.aimHeal" or "sem.rep.aimHit")
+    return format("|cff%02x%02x%02x%s|r", floor(r * 255 + 0.5), floor(g * 255 + 0.5), floor(b * 255 + 0.5), ns.Short(amt))
+end
+local function PrepTarget(fig, scene, target, top, big, amt, heal)
     local name, class, mob
     if target ~= nil then name, class, mob = TargetName(scene, target) end
     if not name then return false end
@@ -429,18 +437,28 @@ local function PrepTarget(fig, scene, target, top, big)
         fig.cbTarget:SetPoint("TOP", fig, "CENTER", 0, top)
     end
     local w = max(Px(BIG_W) * 2, floor((fig.uw or 0) * NICK_FOCUS_W + 0.5))
+    local amount = amt and amt > 0 and AmtText(amt, heal == true) or nil
+    local moved = fig.cbPlateY ~= top
     local changed = fig.cbTargetW ~= w or fig.cbTargetName ~= name or fig.cbTargetClass ~= class
-        or fig.cbTargetMob ~= mob or fig.cbTargetS ~= size
+        or fig.cbTargetMob ~= mob or fig.cbTargetS ~= size or fig.cbTargetAmt ~= amount
     if fig.cbTargetW ~= w then
         fig.cbTargetW = w
         fig.cbTarget:SetWidth(w)
     end
     if changed then
-        fig.cbTargetName, fig.cbTargetClass, fig.cbTargetMob, fig.cbTargetS = name, class, mob, size
+        fig.cbTargetName, fig.cbTargetClass, fig.cbTargetMob, fig.cbTargetS, fig.cbTargetAmt = name, class, mob, size, amount
         Kit.Text(fig.cbTarget, mob and "sem.rep.add" or "sem.rep.castText")
-        fig.cbTargetText = mob and name or ns.ReplayWho.Name(name, class)
+        fig.cbTargetText = (mob and name or ns.ReplayWho.Name(name, class)) .. (amount and " " .. amount or "")
         fig.cbTarget:SetText(fig.cbTargetText)
         fig.cbTargetTW = min(w, fig.cbTarget:GetStringWidth() or w)
+    end
+    if changed or moved then
+        fig.cbPlateY = top
+        local plate = Plate(fig, "cbPlate")
+        plate:ClearAllPoints()
+        plate:SetWidth(fig.cbTargetTW + PLATE_PAD * 2)
+        plate:SetHeight(size + PLATE_PAD)
+        plate:SetPoint("TOP", fig, "CENTER", 0, top + 1)
     end
     return true
 end
@@ -448,6 +466,262 @@ local function ShowTarget(fig, on)
     if not fig.cbTarget or (fig.cbTargetOn or false) == on then return end
     fig.cbTargetOn = on
     Vis(fig.cbTarget, on)
+    if fig.cbPlate then Vis(fig.cbPlate, on) end
+end
+local function PrepRing(fig, id, share, left, token, big, top)
+    local Figs = ns.ReplayFigs
+    if not fig.crBack then
+        fig.crBack = fig:CreateTexture(nil, "ARTWORK")
+        fig.crBack:SetTexture(RING_DISC)
+        Kit.Tint(fig.crBack, "sem.rep.castBg")
+        fig.crIcon = fig:CreateTexture(nil, "OVERLAY")
+        fig.crTrack = fig:CreateTexture(nil, "OVERLAY")
+        fig.crArc = fig:CreateTexture(nil, "OVERLAY")
+        fig.crTrack:SetTexture(Figs.ARC_TEX)
+        fig.crArc:SetTexture(Figs.ARC_TEX)
+        Figs.ArcFrame(fig.crTrack, Figs.ARC_N)
+        fig.crTime = Label(fig, "CENTER")
+        fig.crTgt = Label(fig, "LEFT")
+        fig.crAmt = Label(fig, "LEFT")
+        fig.crParts = { fig.crBack, fig.crTrack, fig.crArc, fig.crIcon }
+        for i = 1, 4 do fig.crParts[i]:Hide() end
+    end
+    local d = max(1, Px(big and RING_FOCUS_D or RING_D))
+    local x = 0
+    local y = floor(top - d / 2 + 0.5)
+    if fig.crD ~= d or fig.crX ~= x or fig.crY ~= y then
+        fig.crD, fig.crX, fig.crY = d, x, y
+        local ic = floor(d * RING_ICON_K + 0.5)
+        for i = 1, 4 do
+            local r = fig.crParts[i]
+            local s = i == 4 and ic or d
+            r:ClearAllPoints()
+            r:SetWidth(s)
+            r:SetHeight(s)
+            r:SetPoint("CENTER", fig, "CENTER", x, y)
+        end
+        fig.crTime:ClearAllPoints()
+        fig.crTime:SetPoint("CENTER", fig, "CENTER", x, y)
+    end
+    if fig.crId ~= id then
+        fig.crId = id
+        Kit.Icon.Spell(fig.crIcon, id)
+    end
+    if fig.crTok ~= token then
+        fig.crTok = token
+        Kit.Tint(fig.crArc, token, RING_ARC_A)
+        Kit.Tint(fig.crTrack, token, CB_BG_A)
+    end
+    local f = share > 0 and Figs.ArcOf(min(1, share)) or 0
+    if fig.crF ~= f then
+        fig.crF = f
+        if f > 0 then Figs.ArcFrame(fig.crArc, f) end
+    end
+    Sized(fig.crTime, big and TIME_PT + 1 or TIME_PT, "crTimeSize", fig)
+    local q = token == "sem.rep.castCut" and -1 or floor(left * 10)
+    if fig.crT ~= q then
+        fig.crT = q
+        fig.crTxt = q < 0 and ns.T("iso.cast.cut") or format("%.1f", q / 10)
+        fig.crTime:SetText(fig.crTxt)
+    end
+    fig.wRing = true
+end
+local function PrepRingText(fig, scene, target, amt, heal, big)
+    local name, class, mob
+    if target ~= nil then name, class, mob = TargetName(scene, target) end
+    local size = Sized(fig.crTgt, big and RING_FOCUS_TGT_PT or RING_TGT_PT, "crTgtSize", fig)
+    local asz = Sized(fig.crAmt, big and AMT_PT + 1 or AMT_PT, "crAmtSize", fig)
+    local text = name and (mob and name or ns.ReplayWho.Name(name, class)) or nil
+    local amount = amt and amt > 0 and ns.Short(amt) or nil
+    local w = max(Px(BIG_W) * 2, floor((fig.uw or 0) * NICK_FOCUS_W + 0.5))
+    if fig.crTgtTxt ~= text or fig.crTgtMob ~= mob or fig.crTgtS ~= size or fig.crAmtTxt ~= amount or fig.crHeal ~= heal
+        or fig.crAmtS ~= asz or fig.crTxtW ~= w then
+        fig.crTgtTxt, fig.crTgtMob, fig.crTgtS, fig.crAmtTxt, fig.crHeal, fig.crAmtS, fig.crTxtW =
+            text, mob, size, amount, heal, asz, w
+        Kit.Text(fig.crTgt, mob and "sem.rep.add" or "sem.rep.castText")
+        Kit.Text(fig.crAmt, heal and "sem.rep.aimHeal" or "sem.rep.aimHit")
+        fig.crTgt:SetWidth(w)
+        fig.crAmt:SetWidth(w)
+        fig.crTgt:SetText(text or "")
+        fig.crAmt:SetText(amount or "")
+        fig.crTgtTW = text and min(w, fig.crTgt:GetStringWidth() or w) or 0
+        fig.crAmtTW = amount and min(w, fig.crAmt:GetStringWidth() or w) or 0
+        fig.crPos = nil
+    end
+    fig.crTextW = max(fig.crTgtTW, fig.crAmtTW)
+    local pos = fig.crX + floor(fig.crD / 2 + 0.5) + RING_GAP
+    local both = text ~= nil and amount ~= nil
+    local key = (pos * 4096 + fig.crY + 2048) * 2 + (both and 1 or 0)
+    if fig.crPos ~= key then
+        fig.crPos = key
+        fig.crTgt:ClearAllPoints()
+        fig.crAmt:ClearAllPoints()
+        if both then
+            fig.crTgt:SetPoint("BOTTOMLEFT", fig, "CENTER", pos, fig.crY)
+            fig.crAmt:SetPoint("TOPLEFT", fig, "CENTER", pos, fig.crY)
+        else
+            fig.crTgt:SetPoint("LEFT", fig, "CENTER", pos, fig.crY)
+            fig.crAmt:SetPoint("LEFT", fig, "CENTER", pos, fig.crY)
+        end
+        local plate = Plate(fig, "crPlate")
+        local h = (both and size + asz or text and size or asz) + PLATE_PAD
+        plate:ClearAllPoints()
+        plate:SetWidth(fig.crTextW + PLATE_PAD * 2)
+        plate:SetHeight(h)
+        plate:SetPoint("LEFT", fig, "CENTER", pos - PLATE_PAD, fig.crY)
+    end
+end
+local function ShowRing(fig, on)
+    if not fig.crBack then return end
+    if (fig.crOn or false) ~= on then
+        fig.crOn = on
+        Vis(fig.crBack, on)
+        Vis(fig.crIcon, on)
+        Vis(fig.crTrack, on)
+        Vis(fig.crTime, on)
+    end
+    local arc = on and (fig.crF or 0) > 0
+    if (fig.crArcOn or false) ~= arc then
+        fig.crArcOn = arc
+        Vis(fig.crArc, arc)
+    end
+    local tg = on and fig.crTgtTxt ~= nil
+    if (fig.crTgtOn or false) ~= tg then
+        fig.crTgtOn = tg
+        Vis(fig.crTgt, tg)
+    end
+    local am = on and fig.crAmtTxt ~= nil
+    if (fig.crAmtOn or false) ~= am then
+        fig.crAmtOn = am
+        Vis(fig.crAmt, am)
+    end
+    local pl = tg or am
+    if fig.crPlate and (fig.crPlateOn or false) ~= pl then
+        fig.crPlateOn = pl
+        Vis(fig.crPlate, pl)
+    end
+end
+local function PrepAim(fig, scene, aim)
+    local name, class, mob
+    if aim ~= nil and aim ~= "" then name, class, mob = TargetName(scene, aim) end
+    if not name then return false end
+    if not fig.caFs then
+        fig.caFs = Label(fig, "LEFT")
+        fig.caIcon = fig:CreateTexture(nil, "OVERLAY")
+        Kit.Icon.Spell(fig.caIcon, AIM_ICON)
+        fig.caIcon:Hide()
+    end
+    local size = Sized(fig.caFs, FOCUS_TARGET_PT, "caSize", fig)
+    local w = max(Px(BIG_W) * 2, floor((fig.uw or 0) * NICK_FOCUS_W + 0.5))
+    if fig.caName ~= name or fig.caClass ~= class or fig.caMob ~= mob or fig.caS ~= size or fig.caW ~= w then
+        fig.caName, fig.caClass, fig.caMob, fig.caS, fig.caW = name, class, mob, size, w
+        Kit.Text(fig.caFs, mob and "sem.rep.add" or "sem.rep.castText")
+        fig.caFs:SetWidth(w)
+        fig.caTxt = mob and name or ns.ReplayWho.Name(name, class)
+        fig.caFs:SetText(fig.caTxt)
+        fig.caIW = size + 1
+        fig.caIcon:SetWidth(fig.caIW)
+        fig.caIcon:SetHeight(fig.caIW)
+        fig.caTW = fig.caIW + GAP + min(w, fig.caFs:GetStringWidth() or w)
+        fig.caPos = nil
+    end
+    return true
+end
+local function PlaceAim(fig)
+    local y = fig.aAimY or 0
+    local key = y * 4096 + (fig.caTW or 0)
+    if fig.caPos == key then return end
+    fig.caPos = key
+    local x = -(fig.caTW or 0) / 2
+    fig.caIcon:ClearAllPoints()
+    fig.caIcon:SetPoint("BOTTOMLEFT", fig, "CENTER", x, y)
+    fig.caFs:ClearAllPoints()
+    fig.caFs:SetPoint("BOTTOMLEFT", fig, "CENTER", x + fig.caIW + GAP, y)
+    local plate = Plate(fig, "caPlate")
+    plate:ClearAllPoints()
+    plate:SetWidth((fig.caTW or 0) + PLATE_PAD * 2)
+    plate:SetHeight((fig.caS or 0) + PLATE_PAD)
+    plate:SetPoint("BOTTOM", fig, "CENTER", 0, y - 1)
+end
+local function ShowAim(fig, on)
+    if not fig.caFs or (fig.caOn or false) == on then return end
+    fig.caOn = on
+    Vis(fig.caFs, on)
+    Vis(fig.caIcon, on)
+    if fig.caPlate then Vis(fig.caPlate, on) end
+end
+local function BossTarget(boss, id, from, to)
+    local F = boss and boss.F
+    if not F or #F == 0 then return nil end
+    local lo, hi = 1, #F + 1
+    while lo < hi do
+        local mid = floor((lo + hi) / 2)
+        if F[mid] < from then lo = mid + 1 else hi = mid end
+    end
+    for i = lo, #F do
+        if F[i] > to then break end
+        if boss.I[i] == id then return boss.G[i] end
+    end
+    return nil
+end
+local function PlaceBossCast(scene, t, fig, guid)
+    if not fig then return end
+    local FO = ns.ReplayFoes
+    local L = scene.layers
+    local D = L and L.foes
+    local F, T, I = D and D.bcF, D and D.bcT, D and D.bcI
+    if guid then
+        local l = D and D.gc and D.gc[guid]
+        F, T, I = l and l.F, l and l.T, l and l.I
+    end
+    local i = F and fig.shown and fig.under and FO and FO.CastIn(F, T, t) or 0
+    if i == 0 or (not guid or guid == L.mainGuid) and L.bossDied and t >= L.bossDied then
+        ShowRing(fig, false)
+        fig.tipOn, fig.bossCast = false, nil
+        return
+    end
+    local from, to, id = F[i], T[i], I[i]
+    local share = to > from and min(1, (t - from) / (to - from)) or 1
+    PrepRing(fig, id, share, max(0, to - t), "sem.rep.cast", true, fig.under - GAP)
+    PrepRingText(fig, scene, BossTarget(L.arrows and L.arrows.boss, id, from, to + 0.5), nil, false, true)
+    ShowRing(fig, true)
+    local r, x, y = (fig.crD or 0) / 2, (fig.sx or 0) + (fig.crX or 0), -(fig.sy or 0) + (fig.crY or 0)
+    fig.tipX1, fig.tipX2, fig.tipY1, fig.tipY2, fig.tipId, fig.tipOn = x - r, x + r, y - r, y + r, id, true
+    fig.bossCast = id
+end
+local function PlaceBodies(scene, t, boss, afigs)
+    local L = scene.layers
+    local many = L ~= nil and L.bodies ~= nil and #L.bodies > 0
+    if boss then
+        if many and boss.shown then
+            boss.nick = BossShort(scene.bossName) or scene.bossName
+            PrepNick(boss, false)
+            ShowNick(boss, true)
+        else
+            boss.nick = nil
+            ShowNick(boss, false)
+        end
+    end
+    for j = 1, afigs and #afigs or 0 do
+        local fig = afigs[j]
+        local a = fig.shown and fig.ccAdd
+        if a and a.own then
+            fig.nick = BossShort(a.npc) or a.name
+            PrepNick(fig, false)
+            ShowNick(fig, true)
+            PlaceBossCast(scene, t, fig, a.guid)
+        elseif fig.nick then
+            fig.nick = nil
+            ShowNick(fig, false)
+            ShowRing(fig, false)
+        end
+    end
+end
+function V.CastRing()
+    return Saved().castView ~= "bar"
+end
+function V.SetCastRing(on)
+    Saved().castView = (not on) and "bar" or nil
 end
 local function LaneAt(lane, t)
     if not lane then return nil end
@@ -461,7 +735,9 @@ local function PrepActionFor(fig, scene, data, k, t, focus, act, top)
     local ar = scene.layers and scene.layers.arrows
     local rec, p, left = RU.CastAt(data.casts[fig.name], t)
     fig.cbRec = act and rec or nil
-    fig.wCast, fig.wTarget, fig.wName, fig.wSide = false, false, false, false
+    fig.wCast, fig.wTarget, fig.wSide, fig.wRing, fig.wAim = false, false, false, false, false
+    local ring = V.CastRing()
+    local amt
     local ins = act and data.inst and data.inst[fig.name]
     local jOn, jOff = 0, 0
     local j = ins and RU.InstAt(ins, t) or 0
@@ -474,40 +750,61 @@ local function PrepActionFor(fig, scene, data, k, t, focus, act, top)
         j = j - 1
     end
     local targets = ar and ar.instTargets and ar.instTargets[k]
-    local _, nameS = FontOf(focus and FOCUS_SPELL_PT or SPELL_PT)
     local rowTop = top
-    local nameTop = rowTop - max(1, Px(CB_H)) - GAP
-    local targetTop = nameTop - nameS - GAP
+    local targetTop = rowTop - max(1, Px(CB_H)) - GAP
     local target
     if rec and act then
         local cut = rec.cut and t >= rec.stop
         local token = cut and "sem.rep.castCut" or rec.chan and "sem.rep.castChan" or "sem.rep.cast"
         local share = cut and 1 or rec.chan and 1 - p or p
-        PrepAction(fig, rec.id, share, left, token, rowTop)
-        PrepSpell(fig, rec.id, nameTop, focus)
-        fig.wName = true
-        if not cut then target = ar and ar.castTargets and ar.castTargets[rec] or rec.aim end
+        if ring then
+            PrepRing(fig, rec.id, share, left, token, focus, rowTop)
+        else
+            PrepAction(fig, rec.id, share, left, token, rowTop)
+        end
+        if not cut then
+            local landed = ar and ar.castTargets and ar.castTargets[rec]
+            target = landed or rec.aim
+            amt = landed and ar.castAmt and ar.castAmt[rec] or nil
+        end
         fig.wCast = true
     elseif jOn > 0 then
         left = RU.GCD_LIFE - (t - ins.T[jOn])
-        PrepAction(fig, ins.R[jOn], left / RU.GCD_LIFE, left, "sem.rep.gcd", rowTop)
+        if ring then
+            PrepRing(fig, ins.R[jOn], left / RU.GCD_LIFE, left, "sem.rep.gcd", focus, rowTop)
+        else
+            PrepAction(fig, ins.R[jOn], left / RU.GCD_LIFE, left, "sem.rep.gcd", rowTop)
+        end
         target = targets and targets[jOn]
         fig.wCast = true
     elseif jOff > 0 then
         left = RU.GCD_LIFE - (t - ins.T[jOff])
-        PrepAction(fig, ins.R[jOff], 1, left, "sem.rep.gcd", rowTop, true)
+        if ring then
+            PrepRing(fig, ins.R[jOff], 1, left, "sem.rep.gcd", focus, rowTop)
+        else
+            PrepAction(fig, ins.R[jOff], 1, left, "sem.rep.gcd", rowTop, true)
+        end
         target = targets and targets[jOff]
         fig.wCast, jOff = true, 0
     end
-    if jOff > 0 and fig.wCast and ins.R[jOff] ~= fig.cbId then
+    if jOff > 0 and fig.wCast and not ring and ins.R[jOff] ~= fig.cbId then
         if fig.cbSideId ~= ins.R[jOff] then
             fig.cbSideId = ins.R[jOff]
             Kit.Icon.Spell(fig.cbSide, fig.cbSideId)
         end
         fig.wSide = true
     end
-    if focus and target == nil then target = LaneAt(ar and ar.lanes and ar.lanes[k], t) end
-    if (fig.wCast or focus) and PrepTarget(fig, scene, target, targetTop, focus) then fig.wTarget = true end
+    if ring and fig.wCast then
+        PrepRingText(fig, scene, target, amt, type(target) == "number" and target > 0, focus)
+    elseif fig.wCast and PrepTarget(fig, scene, target, ring and top or targetTop, focus, amt,
+        type(target) == "number" and target > 0) then
+        fig.wTarget = true
+    end
+    if focus then
+        local sel = rec and rec.aim
+        if sel == nil or sel == "" then sel = LaneAt(ar and ar.lanes and ar.lanes[k], t) end
+        fig.wAim = PrepAim(fig, scene, sel)
+    end
 end
 function V.CastsAll()
     return Saved().castsAll ~= false
@@ -558,15 +855,24 @@ local function Settle(fig, k, part)
         if not fig.wMana then return end
         local top = cy + fig.under - GAP
         local w = fig.mpW or 0
-        local right = cx + w / 2 + (fig.mpBigNow and (fig.mpSize or 0) * 2.2 or 0)
-        fig.aMana = Take(k, 2, cx - w / 2, right, top - (fig.mpH or 0), top)
+        fig.aMana = Take(k, 2, cx - w / 2, cx + w / 2, top - (fig.mpH or 0), top)
     elseif part == 3 then
         if not fig.wCast then return end
+        if fig.wRing then
+            local r, x, y = (fig.crD or 0) / 2, cx + (fig.crX or 0), cy + (fig.crY or 0)
+            local tw = (fig.crTextW or 0) > 0 and RING_GAP + fig.crTextW or 0
+            local th = max(r, (fig.crTgtTxt and fig.crAmtTxt) and (fig.crTgtS or 0) or (fig.crTgtS or 0) / 2)
+            fig.aCast = Take(k, 3, x - r, x + r + tw, y - th, y + th)
+            fig.tipX1, fig.tipX2, fig.tipY1, fig.tipY2, fig.tipId = x - r, x + r, y - r, y + r, fig.crId
+            return
+        end
         local icon, w, row = fig.cbIconW or 0, fig.cbW or 0, fig.cbRow or 0
         local mid = cx + (icon + GAP) / 2
         local y = cy + fig.cbY
         local right = fig.cbBare and mid - w / 2 - GAP or mid + w / 2 + (fig.wSide and GAP + icon or 0)
-        fig.aCast = Take(k, 3, mid - w / 2 - GAP - icon, right, y - row / 2, y + row / 2)
+        local x1 = mid - w / 2 - GAP - icon
+        fig.aCast = Take(k, 3, x1, right, y - row / 2, y + row / 2)
+        fig.tipX1, fig.tipX2, fig.tipY1, fig.tipY2, fig.tipId = x1, x1 + icon, y - row / 2, y + row / 2, fig.cbId
     elseif part == 6 then
         if not fig.wTomb then return end
         local h = fig.nkH or fig.nkS or 0
@@ -579,15 +885,23 @@ local function Settle(fig, k, part)
                 return
             end
         end
-    elseif part == 4 then
-        if not (fig.wName and fig.aCast) then return end
-        local w = fig.cbNameTW or 0
-        local top = cy + fig.cbNameY
-        fig.aName = Take(k, 4, cx - w / 2, cx + w / 2, top - (fig.cbNameS or 0), top)
     elseif part == 5 and fig.wTarget and (not fig.wCast or fig.aCast) then
         local w = fig.cbTargetTW or 0
         local top = cy + fig.cbTargetY
         fig.aTarget = Take(k, 5, cx - w / 2, cx + w / 2, top - (fig.cbTargetS or 0), top)
+    elseif part == 7 and fig.wAim then
+        local w, h = fig.caTW or 0, fig.caS or 0
+        local nh = fig.nkH or fig.nkS or 0
+        local base = fig.aNick and cy + (fig.nkY or 0) - (nh - (fig.nkS or 0)) / 2 + (fig.aNickUp or 0) + nh + PAD + 1
+            or cy + (fig.top or 0)
+        if fig.aTomb then base = max(base, cy + fig.aTombY + (fig.tbH or 0) + PAD + 1) end
+        for step = 0, NICK_TRIES do
+            local y = base + step * (h + PAD + 1)
+            if Take(k, 7, cx - w / 2, cx + w / 2, y, y + h) then
+                fig.aAim, fig.aAimY = true, y - cy
+                return
+            end
+        end
     end
 end
 local function Apply(fig)
@@ -598,14 +912,17 @@ local function Apply(fig)
     end
     ShowNick(fig, fig.aNick)
     ShowMana(fig, fig.aMana)
-    ShowAction(fig, fig.aCast)
-    ShowSpell(fig, fig.aName)
+    ShowAction(fig, fig.aCast and not fig.wRing)
+    ShowRing(fig, fig.aCast and fig.wRing == true)
     ShowTarget(fig, fig.aTarget)
+    if fig.aAim then PlaceAim(fig) end
+    ShowAim(fig, fig.aAim)
+    fig.tipOn = fig.aCast
     local TV = ns.ReplayTombView
     if TV and (fig.wTomb or fig.tbOn) then TV.Show(fig, fig.aTomb, fig.aTombY) end
     return (fig.wTomb and not fig.aTomb and 1 or 0) + (fig.wNick and not fig.aNick and 1 or 0) + (fig.wMana and not fig.aMana and 1 or 0)
-        + (fig.wCast and not fig.aCast and 1 or 0) + (fig.wName and not fig.aName and 1 or 0)
-        + (fig.wTarget and not fig.aTarget and 1 or 0)
+        + (fig.wCast and not fig.aCast and 1 or 0)
+        + (fig.wTarget and not fig.aTarget and 1 or 0) + (fig.wAim and not fig.aAim and 1 or 0)
 end
 local function Before(figs, a, b)
     local fa, fb = figs[a], figs[b]
@@ -614,7 +931,7 @@ local function Before(figs, a, b)
     if pa ~= pb then return pa > pb end
     return (fa.sy or 0) > (fb.sy or 0)
 end
-function V.Place(scene, t, figs, n, zoom, cam)
+function V.Place(scene, t, figs, n, zoom, cam, afigs)
     st.k = V.Scale(zoom or 1)
     st.hw, st.hh = cam and cam.w / 2 or math.huge, cam and cam.h / 2 or math.huge
     local data = st.data
@@ -627,15 +944,21 @@ function V.Place(scene, t, figs, n, zoom, cam)
         local s = scene.states[k]
         local alive = data and fig.shown and fig.under and not (s and s.dead)
         local focus = fig.name == st.focus
-        fig.wNick, fig.wMana, fig.wCast, fig.wTarget, fig.wName = false, false, false, false, false
-        if fig.shown and fig.icon then
+        fig.wNick, fig.wMana, fig.wCast, fig.wTarget = false, false, false, false
+        fig.wRing, fig.wAim = false, false
+        local hush = quiet[k] == true
+        if hush then alive = false end
+        if fig.shown and fig.icon and not hush then
             PrepNick(fig, focus)
             fig.wNick = true
         end
         fig.wTomb = TV and fig.shown and TV.Want(scene, fig, k, t) or false
+        local mn = alive and data.mana[fig.name]
+        ns.ReplayFigs.SplitMana(fig, mn and RU.ManaAt(mn, t) or nil)
         if alive then
             local veh = data.vpow and RU.ManaAt(data.vpow[fig.name], t)
-            local mn = not veh and (focus or st.mana ~= "heal" or fig.role == st.mana) and data.mana[fig.name]
+            local mn = not veh and not fig.splitWant and (focus or st.mana ~= "heal" or fig.role == st.mana)
+                and data.mana[fig.name]
             local v = veh or (mn and RU.ManaAt(mn, t))
             local top = fig.under - GAP - max(1, Px(focus and BIG_H or BAR_H)) - GAP
             if v then
@@ -656,8 +979,10 @@ function V.Place(scene, t, figs, n, zoom, cam)
             ShowNick(fig, false)
             ShowMana(fig, false)
             ShowAction(fig, false)
-            ShowSpell(fig, false)
             ShowTarget(fig, false)
+            ShowRing(fig, false)
+            ShowAim(fig, false)
+            fig.tipOn = false
             if TV and fig.tbOn then TV.Show(fig, false) end
         end
     end
@@ -676,7 +1001,8 @@ function V.Place(scene, t, figs, n, zoom, cam)
     local first = m > 0 and figs[order[1]].name == st.focus and 1 or 0
     for i = 1, m do
         local fig = figs[order[i]]
-        fig.aNick, fig.aMana, fig.aCast, fig.aName, fig.aTarget, fig.aNickUp = false, false, false, false, false, 0
+        fig.aNick, fig.aMana, fig.aCast, fig.aTarget, fig.aNickUp = false, false, false, false, 0
+        fig.aAim = false
         fig.aTomb, fig.aTombY = false, nil
     end
     if first == 1 then
@@ -686,7 +1012,40 @@ function V.Place(scene, t, figs, n, zoom, cam)
         for i = first + 1, m do Settle(figs[order[i]], order[i], PARTS[p]) end
     end
     for i = 1, m do hidden = hidden + Apply(figs[order[i]]) end
+    PlaceBossCast(scene, t, figs[n + 1], scene.layers and scene.layers.mainGuid)
+    PlaceBodies(scene, t, figs[n + 1], afigs)
     V.stats.mana, V.stats.casts, V.stats.rage, V.stats.hidden = shown, casting, rage, hidden
+end
+local tip = {}
+function V.Hover(figs, n, mx, my)
+    local best
+    for k = 1, mx and n + 1 or 0 do
+        local fig = figs[k]
+        if fig and fig.shown and fig.tipOn and fig.tipId then
+            local y = -my
+            if mx >= fig.tipX1 - PAD and mx <= fig.tipX2 + PAD and y >= fig.tipY1 - PAD and y <= fig.tipY2 + PAD then
+                best = fig
+                break
+            end
+        end
+    end
+    if not best then
+        if tip.fig then
+            tip.fig, tip.id = nil, nil
+            Kit.Tip.Hide()
+        end
+        return false
+    end
+    if tip.fig ~= best or tip.id ~= best.tipId then
+        tip.fig, tip.id = best, best.tipId
+        local lines = Kit.Tip.SpellLines(best.tipId)
+        if lines then
+            Kit.Tip.ShowRight(best, lines, ns.SpellIcon(best.tipId))
+        else
+            Kit.Tip.Hide()
+        end
+    end
+    return true
 end
 function V.Nick(fig)
     return fig and fig.nkOn and fig.nkTxt or nil
@@ -698,20 +1057,25 @@ function V.Rects()
 end
 function V.Probe(fig)
     local cast = fig.wCast and fig.cbRec or nil
+    local bar = fig.wCast and not fig.wRing
     return { mana = fig.wMana and fig.mpQ or nil, big = fig.wMana and fig.mpBigNow == true or false,
              w = fig.wMana and fig.mpW or nil, h = fig.wMana and fig.mpH or nil, pct = fig.mpTxt,
              bar = fig.wMana and fig.mpTok or nil,
-             cast = cast, fill = fig.wCast and fig.cbQ or nil,
-             actionW = fig.wCast and (fig.cbW + fig.cbIconW + GAP) or nil,
-             bare = fig.wCast and fig.cbBare or nil, side = fig.wSide and fig.cbSideId or nil,
-             tone = fig.wCast and fig.cbTok or nil, id = fig.wCast and fig.cbId or nil,
-             left = fig.wCast and not fig.cbBare and fig.cbTxt or nil,
+             cast = cast, fill = bar and fig.cbQ or nil,
+             actionW = bar and (fig.cbW + fig.cbIconW + GAP) or nil,
+             bare = bar and fig.cbBare or nil, side = fig.wSide and fig.cbSideId or nil,
+             tone = fig.wCast and (fig.wRing and fig.crTok or fig.cbTok) or nil,
+             id = fig.wCast and (fig.wRing and fig.crId or fig.cbId) or nil,
+             left = bar and not fig.cbBare and fig.cbTxt or nil,
              target = fig.wTarget and fig.cbTargetText or nil,
-             spell = fig.wName and fig.cbNameText or nil, spellSize = fig.cbNameSize,
+             ring = fig.wRing and fig.crTxt or nil, ringTarget = fig.wRing and fig.crTgtTxt or nil,
+             ringAmt = fig.wRing and fig.crAmtTxt or nil, aim = fig.wAim and fig.caTxt or nil,
+             bossCast = fig.bossCast, bossRing = fig.bossCast and fig.crOn and fig.crTxt or nil,
+             bossTarget = fig.bossCast and fig.crTgtTxt or nil,
              nick = fig.wNick and fig.nkTxt or nil, nickW = fig.wNick and fig.nkW or nil,
              nickSize = fig.wNick and fig.nkSize or nil, role = fig.wNick and fig.nkRoleOn or nil,
              timeSize = fig.cbTimeSize, targetSize = fig.cbTargetSize, k = st.k,
-             shown = { nick = fig.nkOn or false, mana = fig.mpOn or false, cast = fig.cbOn or false,
-                       spell = fig.cbNameOn or false, target = fig.cbTargetOn or false },
+             shown = { nick = fig.nkOn or false, mana = fig.mpOn or false, cast = fig.cbOn or fig.crOn or false,
+                       target = fig.cbTargetOn or false, aim = fig.caOn or false },
              inst = 0 }
 end

@@ -24,8 +24,13 @@ K.LABEL_SEP = 3
 K.SUM_GAP = 4
 K.STACK = 3
 K.TEXMAX = 170
-K.ICONMAX = 18
-K.FONTMAX = 24
+K.ICONMAX = 24
+K.FONTMAX = 44
+K.ROWH = 12
+K.ROWICON = 11
+K.VALW = 38
+K.SHAREW = 30
+K.KILL_MARK = "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_8:0|t "
 K.TAGMAX = 12
 K.TAG_ALPHA = 0.8
 K.BIG_SHARE = 0.2
@@ -183,7 +188,7 @@ local function Measure(text)
     probe:SetText(text)
     return ceil(probe:GetStringWidth() or 0) + 2
 end
-local function Label(text, x, y, token, justify, w)
+local function Label(text, x, y, token, justify, w, h)
     if usedFont >= K.FONTMAX then return nil end
     usedFont = usedFont + 1
     local fs = fontPool[usedFont]
@@ -193,6 +198,7 @@ local function Label(text, x, y, token, justify, w)
         fontPool[usedFont] = fs
     end
     fs:SetWidth(w or Measure(text))
+    fs:SetHeight(h or 0)
     fs:SetJustifyH(justify or "LEFT")
     fs:SetText(text)
     fs:SetTextColor(Rgba(token))
@@ -638,40 +644,69 @@ local function DrawMap(pv, x0, y0)
     View.lastAngle = shown and m.room and cam.angle or nil
     if ns.Prof.on then ns.Prof.Add("prev.map", ms, usedMap + usedStrips) end
 end
-local function SumLine(pv, caption, slot)
-    local lines = {}
-    if pv.death then
-        local kill
-        if pv.kbT then
-            local src = pv.kbSrc and pv.kbSrc ~= pv.who and format(ns.T("prev.from"), pv.kbSrc) or ""
-            kill = format(ns.T("prev.kill"), tostring(pv.kbLabel), src, Short(pv.kbV), Short(pv.kbOver))
-        else
-            kill = ns.T("prev.nokill")
-        end
-        if pv.lockLabel then
-            kill = kill .. " " .. format(ns.T("prev.lock"), pv.lockLabel)
-        elseif #pv.defT == 0 then
-            kill = kill .. " " .. ns.T("prev.nodef")
-        end
-        lines[#lines + 1] = caption and (caption .. " - " .. kill) or kill
+local function Row(y, id, left, token, val, valToken, share)
+    local x, r = K.PAD, K.TLW - K.PAD
+    if id ~= nil then
+        if id then Icon(id, x, y - floor((K.ROWH - K.ROWICON) / 2), K.ROWICON) end
+        x = x + K.ROWICON + 3
     end
-    lines[#lines + 1] = format(ns.T("prev.sum"), Short(pv.dmgSum), pv.sumSpan, Short(pv.healSum))
-    if not slot then lines[#lines + 1] = MapNote(pv.map) end
-    return table.concat(lines, "\n"), #lines
+    local lr = val and (r - K.SHAREW - K.VALW - 2) or r
+    Label(left, x, y, token, "LEFT", lr - x, K.ROWH)
+    if val then Label(val, r - K.SHAREW, y, valToken or "text.primary", "RIGHT", K.VALW, K.ROWH) end
+    if share then Label(share, r, y, "text.muted", "RIGHT", K.SHAREW, K.ROWH) end
+end
+local function DrawSum(pv, caption, slot, bare, y)
+    if pv.death then
+        local head = format(ns.T("prev.head"), caption or "")
+        local hw = Measure(head)
+        Label(head, K.PAD, y, "sem.death", "LEFT", hw, K.ROWH)
+        local def = pv.lockLabel and format(ns.T("prev.lock"), pv.lockLabel) or (#pv.defT == 0 and ns.T("prev.nodef"))
+        if def then Label(def, K.TLW - K.PAD, y, "text.warn", "RIGHT", K.TLW - K.PAD * 2 - hw - 6, K.ROWH) end
+        y = y - K.ROWH
+        if pv.kbT then
+            local left = K.KILL_MARK .. tostring(pv.kbLabel)
+            if pv.kbSrc and pv.kbSrc ~= pv.who then left = left .. Kit.Hex("text.muted") .. format(ns.T("prev.from"), pv.kbSrc) .. "|r" end
+            Row(y, pv.kbId or false, left, "text.primary", Short(pv.kbV), "text.bad",
+                pv.kbOver > 0 and format(ns.T("prev.kb"), Short(pv.kbOver)) or nil)
+        else
+            Row(y, nil, ns.T("prev.nokill"), "text.muted")
+        end
+        y = y - K.ROWH
+    end
+    local top = pv.topLabel or {}
+    for i = 1, #top do
+        local share = pv.dmgSum > 0 and floor(pv.topV[i] * 100 / pv.dmgSum + 0.5) or 0
+        Row(y, pv.topId[i] or false, top[i], "text.secondary", Short(pv.topV[i]), "text.primary", format(ns.T("prev.share"), share))
+        y = y - K.ROWH
+    end
+    Row(y, nil, format(ns.T("prev.sum"), Short(pv.dmgSum), pv.sumSpan, Short(pv.healSum)), "text.muted")
+    y = y - K.ROWH
+    if slot or bare then
+        sumText:Hide()
+        return y
+    end
+    local room = K.TLW - K.PAD * 2
+    sumText:SetWidth(room)
+    sumText:SetText(MapNote(pv.map))
+    Kit.Text(sumText, "text.secondary")
+    sumText:ClearAllPoints()
+    sumText:SetPoint("TOPLEFT", frame, "TOPLEFT", K.PAD, y)
+    sumText:Show()
+    return y - max(sumText:GetHeight() or 0, 12)
 end
 local function LineH()
     sumText:SetWidth(0)
     sumText:SetText("0")
     return max(sumText:GetHeight() or 0, 1)
 end
-local function LoadHeight(death, slot)
-    local lines = (death and 2 or 0) + 1 + (slot and 0 or 1)
+local function LoadHeight(death, slot, bare)
+    local rows = (death and 2 or 0) + DP.TOP_MAX + 1
     local h = K.PAD + K.BOSSH + K.GAP + DP.AURA_ROWS * K.AURAH + K.GAP + K.FLOWUP + K.FLOWDN + K.GAP + K.HPH + K.GAP + K.AXISH + 4
-        + K.SUM_GAP + max(LineH() * lines, 12) + K.PAD
+        + K.SUM_GAP + K.ROWH * rows + ((slot or bare) and 0 or max(LineH(), 12)) + K.PAD
     if slot then h = max(h, K.PAD + K.MAP + K.PAD) end
     return h
 end
-local function DrawGraph(pv, caption, slot)
+local function DrawGraph(pv, caption, slot, bare)
     xLeft = K.PAD + K.GUTTER
     xRight = K.TLW - K.PAD
     xFrom = pv.from
@@ -689,18 +724,7 @@ local function DrawGraph(pv, caption, slot)
     local r, g, b, a = Rgba(pv.death and "sem.death" or "sem.cursor")
     anchorLine:SetTexture(r, g, b, a)
     anchorLine:Show()
-    local room = K.TLW - K.PAD * 2
-    local text, rows = SumLine(pv, caption, slot)
-    sumText:SetWidth(0)
-    sumText:SetText(text)
-    local sw, one = sumText:GetStringWidth() or 0, sumText:GetHeight() or 0
-    one = rows > 1 and one / rows or one
-    sumText:SetWidth(room)
-    Kit.Text(sumText, "text.secondary")
-    sumText:ClearAllPoints()
-    sumText:SetPoint("TOPLEFT", frame, "TOPLEFT", K.PAD, y - K.SUM_GAP)
-    sumText:Show()
-    return y - K.SUM_GAP - max(sumText:GetHeight() or 0, one * (ceil(sw / room) + rows - 1), 12)
+    return DrawSum(pv, caption, slot, bare, y - K.SUM_GAP)
 end
 local function Dots(list, on, parent, cx, cy)
     local r, g, b, a = Rgba("progress.fill")
@@ -729,7 +753,7 @@ local function Draw(w)
     local pv = w.pv
     local y = -K.PAD
     if pv then
-        y = DrawGraph(pv, w.caption, w.slot)
+        y = DrawGraph(pv, w.caption, w.slot, w.bare)
     else
         anchorLine:Hide()
         sumText:Hide()
@@ -797,20 +821,18 @@ local function MapFor(w)
         if want == w and w.fw then Present(w) end
     end)
 end
-function View.Enter(mark)
-    local fight, at = mark.fight, mark.at
-    local tile = mark:GetParent()
-    local who = mark.who or (tile and tile.who)
-    if not (mark.preview and fight and at and who and fight.players and fight.players[who]) then return end
+function View.Show(owner, fight, who, at, bare, died)
+    if not (fight and at and who and fight.players and fight.players[who]) then return end
     if not frame then
         Build()
         pump:SetScript("OnUpdate", ns.Prof.Wrap("ui.other", Pump))
     end
     local anchor, death = DP.Anchor(fight, who, at)
-    local w = { owner = mark, fight = fight, who = who, at = anchor, slot = DP.HasMap(fight),
-                pv = DP.Peek(fight, who, anchor) }
-    if death and (fight.players[who] or 0) > 1 then w.caption = ns.Clock(max(0, anchor - fight.from)) end
-    if not w.pv then w.h = LoadHeight(death, w.slot) end
+    if died and not death then anchor, death = at, true end
+    local w = { owner = owner, fight = fight, who = who, at = anchor, asked = at, slot = not bare and DP.HasMap(fight),
+                bare = bare, pv = DP.Peek(fight, who, anchor) }
+    if death then w.caption = ns.Clock(max(0, anchor - fight.from)) end
+    if not w.pv then w.h = LoadHeight(death, w.slot, bare) end
     want = w
     View.firstW, View.firstH, View.loader, View.done = nil, nil, false, false
     frame:Hide()
@@ -826,7 +848,16 @@ function View.Enter(mark)
     end
     Present(w)
 end
-function View.Leave()
+function View.Enter(mark)
+    if not mark.preview then return end
+    local tile = mark:GetParent()
+    View.Show(mark, mark.fight, mark.who or (tile and tile.who), mark.at)
+end
+function View.Showing(owner, who, at)
+    return want ~= nil and want.owner == owner and want.who == who and want.asked == at
+end
+function View.Leave(owner)
+    if owner and not (want and want.owner == owner) then return end
     want = nil
     if frame then
         frame:Hide()

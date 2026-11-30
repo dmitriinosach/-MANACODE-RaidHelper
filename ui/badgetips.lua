@@ -648,6 +648,8 @@ function Tips.Verdict(d)
         text = format(T(key), Dec(d.gap or 0, 1), Short(d.gapHeal or 0))
     elseif why == "oneshot" then
         text = format(T(key), Short(d.oneHp or 0), Short(d.oneMax or 0))
+    elseif why == "aggro" then
+        text = format(T(key), d.aggro or "?")
     elseif why == "rose" then
         text = format(T(key), Dec(d.rose or 0, 1))
     elseif why == "used" then
@@ -1051,6 +1053,52 @@ function Tips.OozeFair(out, fair, oz, need)
         end
     end
     Put(out, "row", T("sum.tt.oz.total"), Short(on), "~" .. Short(fair.pot), fair.pot < need and "good" or "bad")
+    Tips.OozeWhy(out, fair, oz)
+end
+local OOZE_BELOW = 10
+function Tips.OozeWhy(out, fair, oz)
+    local first = {}
+    for j = 1, #oz do
+        local c = fair.c[j]
+        if c and (c.sec or 0) > 0 then first[#first + 1] = c.sw and tostring(c.sw) or "—" end
+    end
+    local never = {}
+    for i = 1, #(fair.sp or {}) do
+        local x = fair.sp[i]
+        if x.id ~= 0 and x.on == 0 and x.bn > 0 then never[#never + 1] = x end
+    end
+    if not (fair.sh or #first > 0 or #never > 0 or fair.ls) then return end
+    Put(out, "sep")
+    if fair.sh then
+        local low = fair.med and fair.sh + OOZE_BELOW <= fair.med
+        Put(out, "row", T("sum.tt.oz.share"), fair.sh .. "%", fair.med and format(T("sum.tt.oz.med"), fair.med) or nil,
+            low and "bad" or nil)
+    end
+    if fair.ls then
+        local pct = floor(fair.hs * 100 / fair.ls + 0.5)
+        local low = fair.hm and pct + OOZE_BELOW <= fair.hm
+        Put(out, "row", T("sum.tt.oz.hit"), format(T("sum.tt.oz.hitof"), fair.hs, fair.ls),
+            fair.hm and format(T("sum.tt.oz.med"), fair.hm) or nil, low and "bad" or nil)
+        Put(out, "sub", T("sum.tt.oz.direct"), format(T("sum.tt.oz.secs"), tostring(fair.ds)), nil, "dim")
+    end
+    local mx = fair.mix
+    if mx then
+        Put(out, "row", T("sum.tt.oz.mix"), T("sum.tt.oz.mixhead"))
+        for _, k in ipairs({ "d", "p", "c" }) do
+            local a, b = mx[k .. "O"] or 0, mx[k .. "B"] or 0
+            if a + b > 0 then
+                Put(out, "sub", T("sum.tt.oz.kind." .. k), format("%s / %s", Short(a), Short(b)), nil,
+                    a == 0 and k ~= "p" and "bad" or nil)
+            end
+        end
+    end
+    if #first > 0 then Put(out, "row", T("sum.tt.oz.first"), format(T("sum.tt.oz.secs"), concat(first, ", "))) end
+    if #never > 0 then
+        Put(out, "row", T("sum.tt.oz.never"), nil, nil, "bad")
+        for i = 1, #never do
+            Put(out, "sub", Glyph(never[i].id) .. ns.SpellName(never[i].id), Short(never[i].bv), nil, "dim")
+        end
+    end
 end
 function Tips.Spared(sp)
     local out = {}

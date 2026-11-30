@@ -135,6 +135,10 @@ end
 function Specs.OnRead(fn)
     readers[#readers + 1] = fn
 end
+function Specs.Pause(on)
+    Specs.paused = on and true or nil
+    if not on and Specs.frame and not InCombatLockdown() then Specs.frame:Show() end
+end
 function Specs.Want(fn)
     wants[#wants + 1] = fn
 end
@@ -177,7 +181,7 @@ local function InspectOpen()
     return InspectFrame ~= nil and InspectFrame:IsShown() and true or false
 end
 function Specs.Ask(unit)
-    if not unit or InspectOpen() or InCombatLockdown() then return false end
+    if not unit or Specs.paused or InspectOpen() or InCombatLockdown() then return false end
     if CanInspect and not CanInspect(unit, false) then return false end
     local name = UnitName(unit)
     if not name then return false end
@@ -281,6 +285,7 @@ function Specs.Parse(a1, a2, a3, a4)
     return out, ages, tal
 end
 local function Wanted()
+    if Specs.paused then return false end
     for i = 1, #wants do
         if wants[i]() then return true end
     end

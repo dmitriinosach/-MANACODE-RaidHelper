@@ -44,12 +44,21 @@ local PUFF_DRAW = 48
 local PUFF_GROW = 0.45
 local PUFF_CORE = 0.55
 local TOTEM_DRAW = 24
-local TOTEM_ICON = 10
+local TOTEM_ICON = 13
+local TOTEM_ICON_MAX = 22
+local TOTEM_ICON_YD = 1
+local TOTEM_RIM = 1.24
+local TOTEM_ART = ART .. "totem\\"
 local TOTEM_YD = 0.8
 local TOTEM_MIN = 3
 local TOTEM_A = 0.9
-local TOTEM_HOVER = 9
+local TOTEM_HOVER = 2
 local REACH_FILL_A = 0.12
+local TOTEM_POLE = 1.1
+local TOTEM_POLE_W = 1
+local TOTEM_BACK = 1.32
+local TOTEM_FLOOR_A = 0.35
+local PORT_YD = 40
 local CHAN_DRAW = 16
 local CHAN_W = 2.5
 local CHAN_CORE = 0.7
@@ -70,8 +79,9 @@ local RD = ns.ReplayDraw
 local Replay = ns.Replay
 local KINDS = { "zones", "rings", "cones", "arrows", "circles", "beams", "totems", "chans", "chains" }
 local pool = { zones = {}, edges = {}, marks = {}, rings = {}, cones = {}, arrows = {}, heads = {}, circles = {}, wisps = {}, runeBacks = {},
-               beams = {}, icons = {}, puffs = {}, cores = {}, tIcons = {}, tRings = {}, chans = {}, chanCores = {},
-               bolts = {}, hits = {} }
+               beams = {}, icons = {}, puffs = {}, cores = {}, tIcons = {}, tRims = {}, tRings = {}, chans = {},
+               chanCores = {},
+               bolts = {}, hits = {}, tPoles = {}, tBacks = {}, tFloors = {} }
 local used = { zones = 0, rings = 0, cones = 0, arrows = 0, circles = 0, beams = 0, icons = 0, puffs = 0, totems = 0,
                chans = 0, bolts = 0, hits = 0 }
 local memo = { cls = nil, from = 0, to = -1 }
@@ -81,9 +91,11 @@ local nact = { zones = 0, rings = 0, cones = 0, arrows = 0, circles = 0, beams =
 local view
 local hw, hh = 0, 0
 local ICON_TC = { 0.07, 0.07, 0.07, 0.93, 0.93, 0.07, 0.93, 0.93 }
+local FULL_TC = { 0, 0, 0, 1, 1, 0, 1, 1 }
 local probe = { zones = 0, rings = 0, cones = 0, arrows = 0, circles = 0, beams = 0, icons = 0, collects = 0, puffs = 0,
                 totems = 0, chans = 0, chains = 0, bolts = 0, hits = 0 }
-local tSx, tSy, tIt = {}, {}, {}
+local tSx, tSy, tSr, tIt = {}, {}, {}, {}
+local totemFace = {}
 local hoverTotem
 local roles = {}
 local function Tex(layer, path, draw, token)
@@ -123,14 +135,17 @@ function V.Build(v, layer)
     end
     for i = 1, TOTEM_DRAW do
         pool.tRings[i] = Tex(layer, RING_S, "BORDER")
-        tSx[i], tSy[i] = 0, 0
+        tSx[i], tSy[i], tSr[i] = 0, 0, 0
         local tex = layer:CreateTexture(nil, "ARTWORK")
-        tex:SetWidth(TOTEM_ICON)
-        tex:SetHeight(TOTEM_ICON)
         tex:Hide()
         pool.tIcons[i] = tex
+        pool.tRims[i] = Tex(layer, RING_S, "OVERLAY")
+        pool.tPoles[i] = Tex(layer, LINE, "BORDER", "sem.rep.totemPole")
+        pool.tBacks[i] = Tex(layer, DISC, "BORDER", "sem.rep.totemPole")
+        pool.tFloors[i] = Tex(layer, DISC, "BACKGROUND")
     end
     pool.reach = { Tex(layer, DISC, "BACKGROUND"), Tex(layer, RING, "BORDER") }
+    pool.port = { Tex(layer, DISC, "BACKGROUND"), Tex(layer, RING, "BORDER") }
     for i = 1, CHAN_DRAW do
         pool.chans[i] = Tex(layer, LINE, "BORDER")
         pool.chans[i]:SetBlendMode("ADD")
@@ -323,6 +338,25 @@ local function PlaceCones(scene, cam, t)
     used.cones = n
     probe.cones = n
 end
+local function PlacePort(scene, cam, it, t)
+    local sx, sy, k = Screen(cam, scene, it.x, it.y)
+    if k <= 0 then return false end
+    local Ellipse = ns.ReplayLayersView.Ellipse
+    local Rw = PORT_YD * scene.ppy * cam.zoom * k
+    local Rh = max(1, Rw * min(1, cam.tilt * k))
+    local far = false
+    local kw = Replay.ByK(scene)[it.name]
+    local s = kw and scene.states[kw]
+    if s and s.vis and not s.dead then
+        local dx, dy = s.x - it.x, s.y - it.y
+        far = sqrt(dx * dx + dy * dy) / scene.ppy > PORT_YD
+    end
+    local a = Fade(1, it, t)
+    if Ellipse(pool.port[1], sx, sy, Rw, Rh) then Tone(pool.port[1], far and "sem.rep.portFar" or "sem.rep.portReach", far and 0.12 or a) end
+    if Ellipse(pool.port[2], sx, sy, Rw, Rh) then Tone(pool.port[2], far and "sem.rep.portFar" or "sem.rep.portEdge", a) end
+    probe.port = far and 2 or 1
+    return true
+end
 local function PlaceMoves(scene, cam, t)
     local n, nc = 0, 0
     local list = active.arrows
@@ -348,9 +382,12 @@ local function PlaceMoves(scene, cam, t)
         end
     end
     list = active.circles
+    local focus = ns.ReplayLayersView.FocusName()
+    local port = false
     for i = 1, nact.circles do
         local it = list[i]
         if nc >= CIRCLE_DRAW then break end
+        if focus and it.name == focus and not port then port = PlacePort(scene, cam, it, t) end
         local age = t - it.from
         local g = min(1, (it.to - t) / GROW)
         local a = min(1, (it.to - t) / FADE_OUT)
@@ -377,6 +414,11 @@ local function PlaceMoves(scene, cam, t)
         pool.arrows[i]:Hide()
         pool.heads[i]:Hide()
     end
+    if not port then
+        pool.port[1]:Hide()
+        pool.port[2]:Hide()
+    end
+    probe.port = port and (probe.port or 0) or 0
     for i = nc + 1, used.circles do
         pool.circles[i]:Hide()
         pool.runeBacks[i]:Hide()
@@ -454,32 +496,54 @@ local function PlaceTrails(scene, cam, t)
     used.puffs = n
     probe.puffs = n
 end
+local function TotemFace(id)
+    local f = totemFace[id]
+    if f == nil then
+        local _, _, icon = GetSpellInfo(id)
+        local base = icon and icon:match("([^\\]+)$")
+        f = base and (TOTEM_ART .. base:lower()) or false
+        totemFace[id] = f
+    end
+    return f or nil
+end
+local function TotemIcon(icon, id)
+    if icon.id == id then return end
+    icon.id = id
+    local face = TotemFace(id)
+    icon.round = face and icon:SetTexture(face) and true or false
+    if not icon.round then Kit.Icon.Spell(icon, id) end
+end
 local function PlaceTotems(scene, cam, t)
     local Ellipse = ns.ReplayLayersView.Ellipse
     local n, reach = 0, nil
     local list = active.totems
-    local half = TOTEM_ICON / 2
     for i = 1, nact.totems do
         local it = list[i]
         if n >= TOTEM_DRAW then break end
         local sx, sy, k = Screen(cam, scene, it.x, it.y)
         if k > 0 then
-            local rw = max(TOTEM_MIN, TOTEM_YD * scene.ppy * cam.zoom * k)
+            local pyd = scene.ppy * cam.zoom * k
+            local half = min(TOTEM_ICON_MAX, max(TOTEM_ICON, TOTEM_ICON_YD * pyd)) / 2
+            local rw = max(TOTEM_MIN, TOTEM_YD * pyd)
             local rh = max(1, rw * min(1, cam.tilt * k))
-            local ring, icon = pool.tRings[n + 1], pool.tIcons[n + 1]
-            local cy = sy - half
-            if Kit.Crop(icon, view, hw, hh, sx - half, cy - half, sx + half, cy + half, ICON_TC) then
+            local ring, icon, rim = pool.tRings[n + 1], pool.tIcons[n + 1], pool.tRims[n + 1]
+            local pole, back, floor = pool.tPoles[n + 1], pool.tBacks[n + 1], pool.tFloors[n + 1]
+            local rr = half * TOTEM_RIM
+            local cy = sy - rr - half * TOTEM_POLE
+            TotemIcon(icon, it.icon)
+            if Kit.Crop(icon, view, hw, hh, sx - half, cy - half, sx + half, cy + half, icon.round and FULL_TC or ICON_TC) then
                 n = n + 1
-                if icon.id ~= it.icon then
-                    icon.id = it.icon
-                    Kit.Icon.Spell(icon, it.icon)
-                end
                 local a = Fade(TOTEM_A, it, t)
                 icon:SetAlpha(a)
+                local br = rr * TOTEM_BACK / TOTEM_RIM
+                if Kit.Crop(back, view, hw, hh, sx - br, cy - br, sx + br, cy + br, FULL_TC) then Tone(back, "sem.rep.totemPole", a) end
+                if Kit.Crop(rim, view, hw, hh, sx - rr, cy - rr, sx + rr, cy + rr, FULL_TC) then Tone(rim, it.tone, a) end
+                if PutLine(pole, sx, sy, sx, cy + br * 0.8, TOTEM_POLE_W) then Tone(pole, "sem.rep.totemPole", a) end
+                if Ellipse(floor, sx, sy, rw, rh) then Tone(floor, it.tone, a * TOTEM_FLOOR_A) end
                 if Ellipse(ring, sx, sy, rw, rh) then Tone(ring, it.tone, a) end
-                tSx[n], tSy[n], tIt[n] = sx, cy, it
+                tSx[n], tSy[n], tSr[n], tIt[n] = sx, cy, half, it
                 if it == hoverTotem and (it.r or 0) > 0 then
-                    local Rw = it.r * scene.ppy * cam.zoom * k
+                    local Rw = it.r * pyd
                     local Rh = max(1, Rw * min(1, cam.tilt * k))
                     reach = Rw
                     if Ellipse(pool.reach[1], sx, sy, Rw, Rh) then Tone(pool.reach[1], it.tone, REACH_FILL_A) end
@@ -487,12 +551,20 @@ local function PlaceTotems(scene, cam, t)
                 end
             else
                 ring:Hide()
+                rim:Hide()
+                pole:Hide()
+                back:Hide()
+                floor:Hide()
             end
         end
     end
     for i = n + 1, used.totems do
         pool.tIcons[i]:Hide()
+        pool.tRims[i]:Hide()
         pool.tRings[i]:Hide()
+        pool.tPoles[i]:Hide()
+        pool.tBacks[i]:Hide()
+        pool.tFloors[i]:Hide()
         tIt[i] = nil
     end
     if not reach then
@@ -503,11 +575,11 @@ local function PlaceTotems(scene, cam, t)
     probe.totems, probe.reach = n, reach or 0
 end
 function V.Hover(mx, my)
-    local best, bestD = nil, TOTEM_HOVER * TOTEM_HOVER
+    local best, bestD = nil, huge
     for i = 1, mx and used.totems or 0 do
         local dx, dy = tSx[i] - mx, tSy[i] - my
-        local d = dx * dx + dy * dy
-        if d < bestD then best, bestD = tIt[i], d end
+        local d, lim = dx * dx + dy * dy, tSr[i] + TOTEM_HOVER
+        if d <= lim * lim and d < bestD then best, bestD = tIt[i], d end
     end
     hoverTotem = best
     return best ~= nil
@@ -531,6 +603,7 @@ local function Whose(scene, k, focus)
     local mine = name ~= nil and name == focus
     local UV = ns.ReplayUnitsView
     if UV and UV.CastShown and not UV.CastShown(roles[name or ""] or "dd", mine) then return nil end
+    if UV and UV.Quiet and UV.Quiet(k) then return nil end
     return (focus and not mine) and OTHER_A or 1
 end
 local function PlaceChans(scene, cam, t, focus)

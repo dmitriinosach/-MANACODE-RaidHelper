@@ -5,13 +5,17 @@ local ns = root.Lead
 local T = {}
 ns.Timers = T
 local MIN_SEC, MAX_SEC = 3, 3600
+local VERSION = 2
 local DEFAULTS = {
     { kind = "break", sec = 65 },
     { kind = "break", sec = 210 },
     { kind = "break", sec = 300 },
     { kind = "break", sec = 600 },
     { kind = "pull",  sec = 10 },
+    { kind = "pull",  sec = 15 },
+    { kind = "pull",  sec = 30 },
     { kind = "pull",  sec = 65 },
+    { kind = "pull",  sec = 100 },
 }
 local function copyDefaults()
     local out = {}
@@ -20,7 +24,9 @@ local function copyDefaults()
 end
 function T.List()
     local db = ns.Store.DB()
-    if not db.timers then db.timers = copyDefaults() end
+    if not db.timers or db.timersV ~= VERSION then
+        db.timers, db.timersV = copyDefaults(), VERSION
+    end
     return db.timers
 end
 function T.Add(kind)
@@ -45,7 +51,8 @@ function T.Set(i, kind, sec)
     ns.Session.Changed()
 end
 function T.Reset()
-    ns.Store.DB().timers = copyDefaults()
+    local db = ns.Store.DB()
+    db.timers, db.timersV = copyDefaults(), VERSION
     ns.Session.Changed()
 end
 function T.IsDefault()

@@ -49,6 +49,7 @@ local LANES = {
 }
 local LANE_OF = { tank = 2, heal = 3 }
 local L_DPS = 4
+local RIM_HIT = "badge.red"
 local PHASE_TONE = { t1 = "trans", t2 = "trans", fury = "hot", frenzy = "hot", dream = "hot", away = "away", air = "away",
                      storm = "hot", valanar = "a", taldaram = "b", keleseth = "c" }
 local PHASE_CYCLE = { "a", "b", "c" }
@@ -64,7 +65,12 @@ local ticks, dlabels, bands, phs, mins = {}, {}, {}, {}, {}
 local focusTex = {}
 local FOCUS_POOL = 8
 local FOCUS_W = 2
+local spawnTex = {}
+local SPAWN_POOL = 60
+local SPAWN_W = 2
+local SPAWN_H = 0.35
 local markFont
+local DrawCasts
 local m = { btn = BTN, row = ROW_H, track = BTN, name = 12, pt = 10, clockW = 80, lane = LANE_H, icon = ICON, top = 0 }
 local function Metrics()
     local pt = max(Kit.FontSize("GameFontNormalSmall", true), Kit.FontSize("GameFontHighlightSmall", true))
@@ -195,6 +201,11 @@ function Bar.UpdateScrub()
     local w = st.scrubW
     ui.fill:SetWidth(max(1, w * frac))
     ui.thumb:SetPoint("CENTER", ui.track, "LEFT", w * frac, 0)
+    local casting = ns.ReplayFoes and ns.ReplayFoes.CastingAt(scene.layers and scene.layers.foes, run.t) or false
+    if st.thumbCast ~= casting then
+        st.thumbCast = casting
+        Kit.Paint(ui.thumb, casting and "sem.rep.cast" or "sem.pick")
+    end
     local d = run.t - scene.pull
     local sec = d >= 0 and floor(d) or -ceil(-d)
     if sec ~= run.lastClock then
@@ -279,6 +290,15 @@ local function GroupBtn(tier, i)
     pool[i] = b
     return b
 end
+local function RimOf(g)
+    local rim
+    for k = 1, #g.items do
+        local r = g.items[k].rim
+        if r == RIM_HIT then return r end
+        rim = rim or r
+    end
+    return rim
+end
 local function DrawGroup(tier, i, g)
     local b = GroupBtn(tier, i)
     local lead = g.lead
@@ -287,7 +307,12 @@ local function DrawGroup(tier, i, g)
     b:SetHeight(m.icon)
     b:ClearAllPoints()
     b:SetPoint("TOP", st.ui.bar, "TOPLEFT", st.scrubX + g.x, -(st.laneY[tier] + (m.lane - m.icon) / 2))
-    if lead.class then
+    local rim = RimOf(g)
+    if rim then
+        local r, gg, bb = Kit.Color(rim)
+        b.rim:SetVertexColor(r, gg, bb, 1)
+        b.rim:Show()
+    elseif lead.class then
         local r, gg, bb = Kit.ClassColor(lead.class)
         b.rim:SetVertexColor(r, gg, bb, 0.9)
         b.rim:Show()
@@ -377,6 +402,10 @@ local function DrawDeaths(scene, lane, list, acc)
         i = j + 1
     end
 end
+local function TextW(fs, text)
+    local chars = #text:gsub("[\128-\191]", "")
+    return max(ceil(fs:GetStringWidth() or 0), ceil(chars * m.pt * CHAR_K))
+end
 local function DrawLane(tier)
     local ui = st.ui
     local fs, band = ui.laneLabels[tier], bands[tier]
@@ -386,9 +415,18 @@ local function DrawLane(tier)
         band:Hide()
         return
     end
+    local w = st.labelsW
+    local focus = tier == L_DPS and st.focus
+    if focus then
+        fs:SetText(Who.Name(focus))
+        local room = y > m.top and st.labelR - GAP or st.labelR - m.clockW - GAP
+        w = max(w, min(TextW(fs, focus), room))
+    else
+        fs:SetText(ns.T(LANES[tier].label))
+    end
     fs:ClearAllPoints()
     fs:SetPoint("RIGHT", ui.bar, "TOPLEFT", st.labelR, -(y + m.lane / 2))
-    fs:SetWidth(st.labelsW)
+    fs:SetWidth(w)
     fs:SetHeight(m.lane)
     fs:Show()
     band:ClearAllPoints()
@@ -522,6 +560,34 @@ local function DrawMinutes(scene)
     st.minutes = n
     for k = n + 1, #mins do mins[k]:Hide() end
 end
+local function PoolTex(list, i, layer, token)
+    local tex = list[i]
+    if not tex then
+        tex = st.ui.bar:CreateTexture(nil, layer)
+        Kit.Paint(tex, token)
+        list[i] = tex
+    end
+    return tex
+end
+DrawCasts = function(scene)
+    local D = scene and scene.layers and scene.layers.foes
+    local nc, ns2 = 0, 0
+    if D then
+        local pull = scene.pull
+        local S = D.spT
+        for i = 1, min(#S, SPAWN_POOL) do
+            ns2 = ns2 + 1
+            local tex = PoolTex(spawnTex, ns2, "OVERLAY", "sem.rep.ph.spawn")
+            tex:ClearAllPoints()
+            tex:SetPoint("TOP", st.ui.bar, "TOPLEFT", st.scrubX + XAt(scene, S[i] - pull), 0)
+            tex:SetWidth(SPAWN_W)
+            tex:SetHeight(max(2, floor(m.track * SPAWN_H + 0.5)))
+            tex:Show()
+        end
+    end
+    for k = ns2 + 1, #spawnTex do spawnTex[k]:Hide() end
+    st.casts, st.spawns = nc, ns2
+end
 local function DrawPhases(scene)
     local ui = st.ui
     st.phases, st.hoverK = {}, nil
@@ -558,18 +624,24 @@ local function DrawPhases(scene)
         phs[k].dur:Hide()
     end
     DrawMinutes(scene)
+    DrawCasts(scene)
 end
 local function Split(scene)
     local tiers, deaths = { {}, {}, {}, {} }, { {}, {}, {}, {} }
     if not scene then return tiers, deaths end
     local lists = MK.Lanes(scene.layers, LaneOf)
+    local focus = st.focus
+    if focus then lists[L_DPS] = MK.Focus(scene, focus) end
     local from, to = scene.from - scene.pull, scene.to - scene.pull
     local sc = Scale(scene)
     for lane = 1, #LANES do tiers[lane] = MK.Pack(lists[lane], from, to, st.scrubW, m.icon + ICON_GAP, nil, sc) end
     local list = scene.deaths
     for i = 1, #list do
-        local d = deaths[LaneOf(list[i].name)]
-        d[#d + 1] = list[i]
+        local lane = LaneOf(list[i].name)
+        if not (focus and lane == L_DPS) then
+            local d = deaths[lane]
+            d[#d + 1] = list[i]
+        end
     end
     return tiers, deaths
 end
@@ -602,19 +674,24 @@ local function DrawFocus(scene)
     for i = n + 1, #focusTex do focusTex[i]:Hide() end
 end
 function Bar.Focus(name)
+    if st.focus == name then
+        DrawFocus(st.scene)
+        return false
+    end
     st.focus = name
-    DrawFocus(st.run and st.run.scene)
+    return Bar.Use(st.scene)
 end
 function Bar.Use(scene)
     local ui = st.ui
     if not ui then return false end
     local row = m.row
+    st.scene = scene
     Metrics()
     local tiers, deaths = Split(scene)
     if scene then
         local shown = {}
         for lane = 1, #LANES do
-            if #tiers[lane] > 0 or #deaths[lane] > 0 then shown[#shown + 1] = lane end
+            if #tiers[lane] > 0 or #deaths[lane] > 0 or (lane == L_DPS and st.focus) then shown[#shown + 1] = lane end
         end
         st.shown = shown
         Metrics()
@@ -705,10 +782,6 @@ local function BuildScrub(ui)
         tick:Hide()
         ticks[i] = tick
     end
-end
-local function TextW(fs, text)
-    local chars = #text:gsub("[\128-\191]", "")
-    return max(ceil(fs:GetStringWidth() or 0), ceil(chars * m.pt * CHAR_K))
 end
 local function LabelsW()
     local w = 0
@@ -889,5 +962,6 @@ function Bar.Probe()
              buttons = shown, deaths = st.deaths, deathGroups = st.deathGroups, deathAt = st.deathAt, icon = m.icon, rowH = m.row,
              tierRects = tierRects, lanes = lanes, boxes = boxes, laneH = m.lane, scrub = st.ui and st.ui.scrub, ui = st.ui,
              ticks = ticks, phases = st.phases, minutes = st.minutes or 0, minuteTex = mins, track = { y = trackY, h = m.track }, step = m.icon + ICON_GAP,
+             casts = st.casts or 0, thumbCast = st.thumbCast or false, spawns = st.spawns or 0, spawnTex = spawnTex, focus = st.focus,
              laneOf = function(name) return LANES[LaneOf(name)].key end }
 end

@@ -2,9 +2,14 @@ local _, ns = ...
 local band = bit.band
 local floor = math.floor
 local min = math.min
+local max = math.max
 local find = string.find
 local gsub = string.gsub
+local match = string.match
+local strsub = string.sub
 local format = string.format
+local concat = table.concat
+local tremove = table.remove
 local F_PLAYER = ns.F.PLAYER
 local F_BY_PLAYER = ns.F.BY_PLAYER
 local F_MINE = 0x1
@@ -37,6 +42,15 @@ local touch = {}
 local summoner = {}
 local summoned = 0
 local summonSpell = {}
+local WP_NAMES = {
+    [23133] = { "Gnomish Battle Chicken", "Battle Chicken" },
+    [23074] = { "Arcanite Dragonling" },
+}
+local wpNames = {}
+local titles
+local LOG_MAX = 100
+local LOG_SHOW = 25
+local summons = 0
 local scan
 local function Busy(unit, owner)
     if not UnitAffectingCombat(unit) then return false end
@@ -148,31 +162,114 @@ local function NameIn(text)
     if best then return best end
     return stems == 1 and stemOf or nil
 end
+local function InGroup(name)
+    return name == UnitName("player") or UnitInRaid(name) ~= nil or UnitInParty(name) == 1
+end
+local function MatchFormat(fmt, text)
+    local pre, post = match(fmt, "^(.-)%%s(.*)$")
+    if not pre then return nil end
+    if #text > #pre + #post and strsub(text, 1, #pre) == pre and (post == "" or strsub(text, -#post) == post) then
+        return strsub(text, #pre + 1, #text - #post)
+    end
+    return nil
+end
+local function WpOwner(text)
+    if not titles then
+        titles = {}
+        for i = 1, 12 do
+            local fmt = _G["UNITNAME_SUMMON_TITLE" .. i]
+            if type(fmt) == "string" then titles[#titles + 1] = fmt end
+        end
+    end
+    for i = 1, #titles do
+        local o = MatchFormat(titles[i], text)
+        if o and InGroup(o) then return o end
+    end
+    local o = match(text, "^(.-)'s [%a ]+$")
+    if o and InGroup(o) then return o end
+    local inner = match(text, "^<([^>]+)>$")
+    o = inner and (match(inner, "^(.-)'s%s+") or match(inner, "^(.-) —"))
+    if o and InGroup(o) then return o end
+    return nil
+end
 local function TipOwner(guid)
     local unit = Find(guid)
-    if not unit or UnitIsPlayer(unit) then return nil end
+    if not unit or UnitIsPlayer(unit) then return nil, nil end
     scan = scan or CreateFrame("GameTooltip", TIP, nil, "GameTooltipTemplate")
     scan:SetOwner(UIParent, "ANCHOR_NONE")
     scan:ClearLines()
     scan:SetUnit(unit)
-    local owner
+    local owner, how
     for i = 2, min(4, scan:NumLines() or 0) do
         local fs = _G[TIP .. "TextLeft" .. i]
         local text = fs and fs:GetText()
-        if text and text ~= "" then owner = NameIn(text) end
+        if text and text ~= "" then
+            owner, how = NameIn(text), "tip"
+            if not owner then owner, how = WpOwner(text), "wp.tip" end
+        end
         if owner then break end
     end
     scan:Hide()
-    return owner
+    if not owner then return nil, nil end
+    return owner, how
 end
 function RecPull.Owner(guid, name, flags)
     local pets = ns.GetDB().pets
     local o = pets[guid]
     if o then return o end
-    o = PetOwner(guid) or (flags and band(flags, F_MINE) > 0 and UnitName("player")) or TipOwner(guid)
-        or (name and summoner[name]) or nil
-    if o then pets[guid] = o end
+    local how
+    o = PetOwner(guid)
+    if o then
+        how = "group"
+    elseif flags and band(flags, F_MINE) > 0 then
+        o, how = UnitName("player"), "mine"
+    else
+        o, how = TipOwner(guid)
+    end
+    if not o and name then
+        if summoner[name] then
+            o, how = summoner[name], "name"
+        elseif wpNames[name] then
+            o, how = wpNames[name], "wp.name"
+        end
+    end
+    if not o then return nil end
+    pets[guid] = o
+    RecPull.Log(guid, name, o, how)
     return o
+end
+function RecPull.Trinket(srcName, spellId)
+    local names = WP_NAMES[spellId]
+    if not names then return end
+    for i = 1, #names do wpNames[names[i]] = srcName end
+    local own = GetSpellInfo(spellId)
+    if own then wpNames[own] = srcName end
+end
+function RecPull.Log(guid, name, owner, how)
+    if how == "summon" then
+        summons = summons + 1
+        return
+    end
+    local db = ns.GetDB()
+    local log = type(db.petLog) == "table" and db.petLog or {}
+    db.petLog = log
+    log[#log + 1] = { t = time(), guid = guid, name = name, owner = owner, how = how }
+    while #log > LOG_MAX do tremove(log, 1) end
+end
+function RecPull.LogText()
+    local log = ns.GetDB().petLog
+    local lines = { format(ns.T("pet.log.head"), summons) }
+    local n = type(log) == "table" and #log or 0
+    if n == 0 then lines[2] = ns.T("pet.log.none") end
+    for i = n, max(1, n - LOG_SHOW + 1), -1 do
+        local e = log[i]
+        lines[#lines + 1] = format("%s  %s %s → %s - %s", ns.Date(e.t or 0, "dayTime"), tostring(e.name or "?"),
+            strsub(tostring(e.guid or ""), -6), tostring(e.owner), ns.T("pet.how." .. tostring(e.how)))
+    end
+    return concat(lines, "\n")
+end
+function RecPull.ClearLog()
+    ns.GetDB().petLog = nil
 end
 local function Engage(now)
     if aggro or (bossAt and now - bossAt > ns.pullWho.aim) then return end

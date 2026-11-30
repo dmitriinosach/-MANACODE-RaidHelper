@@ -390,17 +390,19 @@ local function ThemeButton()
 end
 local function SeatGroup(g, x, left)
     local tt = TabLook()
-    local inner = max(0, tt.rim - PARTPAD)
+    local inner = max(tt.join, tt.rim - PARTPAD)
     local pw = PartW()
     local lift = (tt.seat - tt.rim) / 2
-    local h = min(Kit.GrowH(PARTH, "GameFontNormal"), TabH() - tt.rim + 2)
+    local room = TabH() - tt.join
+    local h = min(Kit.GrowH(PARTH, "GameFontNormal"), room)
+    local py = tt.seat + floor((room - h) / 2)
     local px = inner
     for _, b in ipairs(g.parts) do
         local bw = b.icon and not b.glyph and max(pw, ICONPART) or pw
         b:SetWidth(bw)
         b:SetHeight(h)
         b:ClearAllPoints()
-        b:SetPoint("LEFT", g, "LEFT", px, lift)
+        b:SetPoint("BOTTOMLEFT", g, "BOTTOMLEFT", px, py)
         px = px + bw
     end
     local w = px + inner

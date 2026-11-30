@@ -123,7 +123,6 @@ local function LoadCamera()
     run.flat = false
     run.focusHeal = saved.focusHeal == true
     Geo.on = saved.geo ~= false
-    ns.ReplayLive.SetThrone(saved.throne)
 end
 local function Reframe(quiet)
     if run.flat then
@@ -176,15 +175,68 @@ local function CursorInView()
     local cx, cy = ui.view:GetCenter()
     return x / k - cx, -(y / k - cy)
 end
+local deathFig
+local deathCur = setmetatable({}, { __mode = "k" })
+local function DeathHover(k)
+    local P = ns.DeathPreviewView
+    if not P then return end
+    local fig = k and figs[k]
+    local scene = run.scene
+    local tr = fig and not fig.isBoss and not fig.isAdd and scene and k <= #scene.tracks and scene.tracks[k] or nil
+    local died = nil
+    if tr then
+        local _
+        _, _, died = ns.ReplayRaid.Hp(tr, run.t, deathCur)
+    end
+    if not died then
+        if deathFig then
+            P.Leave(deathFig)
+            deathFig = nil
+        end
+        return
+    end
+    if deathFig and deathFig ~= fig then P.Leave(deathFig) end
+    deathFig = fig
+    if not P.Showing(fig, tr.name, died) then P.Show(fig, scene.fight, tr.name, died, true, true) end
+end
+local function SetHand(want)
+    if ns.Kit.HandCursor and SetCursor then ns.Kit.HandCursor(want) end
+end
+local function OwnMouse()
+    local focus = GetMouseFocus and GetMouseFocus()
+    return focus == nil or focus == ui.view
+end
+local function Hand(onSomething)
+    if run.drag then
+        if not run.dragOwn then return SetHand(nil) end
+        local x, y = GetCursorPosition()
+        local k = ui.view:GetEffectiveScale()
+        local moved = run.dragX and (abs(x / k - run.dragX) + abs(y / k - run.dragY) > CLICK_PX)
+        return SetHand(moved and "grab" or (not run.pressHover and "open" or nil))
+    end
+    SetHand(not onSomething and ui.view:IsMouseOver() and OwnMouse() and "open" or nil)
+end
 local function Hover()
+    if not deathFig and ui.view and not ui.view.deathHook then
+        ui.view.deathHook = true
+        ui.view:HookScript("OnHide", function() DeathHover(nil) end)
+    end
+    if ui.view and not ui.view.handHook then
+        ui.view.handHook = true
+        ui.view:HookScript("OnHide", function() SetHand(nil) end)
+    end
     if run.drag or not ui.view:IsMouseOver() then
+        Hand(false)
         run.hover = nil
+        DeathHover(nil)
         if ns.ReplayTombView then ns.ReplayTombView.Hover(nil, nil, nil, run.t) end
         ns.ReplayCcView.AddHover(nil, nil, run.t)
         ns.ReplayClassView.Hover(nil, nil)
+        ns.ReplayUnitsView.Hover(nil, 0, nil, nil)
         return
     end
     local mx, my = CursorInView()
+    local castTip = ns.ReplayUnitsView.Hover(figs, run.scene and #run.scene.tracks or 0, mx, my)
     ns.ReplayClassView.Hover(mx, my)
     local best, bestD = nil, HOVER_PX * HOVER_PX
     for k = 1, run.figCount do
@@ -196,9 +248,11 @@ local function Hover()
         end
     end
     run.hover = best
-    if ns.ReplayTombView then ns.ReplayTombView.Hover(run.scene, best and figs[best] or nil, best, run.t) end
+    if castTip then best = nil end
+    local tomb = ns.ReplayTombView and ns.ReplayTombView.Hover(run.scene, best and figs[best] or nil, best, run.t)
+    DeathHover(not tomb and best or nil)
     local addFig = nil
-    if not best then
+    if not best and not castTip then
         local afigs = ns.ReplayIsoFigs.afigs
         for j = 1, #afigs do
             local fig = afigs[j]
@@ -209,7 +263,10 @@ local function Hover()
             end
         end
     end
-    ns.ReplayCcView.AddHover(run.scene, addFig, run.t)
+    Hand(run.hover ~= nil or castTip and true or addFig ~= nil)
+    local FV = ns.ReplayFoesView
+    if FV and not FV.InfoOn() then addFig, best = nil, nil end
+    ns.ReplayCcView.AddHover(run.scene, addFig or (best and figs[best].isBoss and figs[best]) or nil, run.t)
 end
 local function Drag()
     local x, y = GetCursorPosition()
@@ -353,6 +410,7 @@ local function ViewDown(_, button)
     local x, y = GetCursorPosition()
     local k = ui.view:GetEffectiveScale()
     run.drag = button
+    run.dragOwn = OwnMouse()
     Geo.Cancel()
     ViewMenu.Hide()
     run.pressHover = run.hover
@@ -367,9 +425,11 @@ local function ViewUp()
         cam.angle = run.dragAngle
         local fig = run.pressHover and figs[run.pressHover]
         if fig and not fig.isBoss then
+            ns.ReplayThreatView.Select(false)
             SetFocus(fig.name)
             Tour.Note("pick")
         else
+            ns.ReplayThreatView.Select(fig ~= nil and fig.isBoss)
             SetFocus(nil)
         end
     elseif run.drag == "LeftButton" then

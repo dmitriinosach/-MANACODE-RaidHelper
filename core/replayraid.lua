@@ -371,7 +371,7 @@ function RR.Hp(tr, t, cur)
     local dz = tr.dz[i] or 0
     local hp = tr.hp[i] or 1
     if hp < 0 then hp = 0 elseif hp > 1 then hp = 1 end
-    return hp, dz > 0
+    return hp, dz > 0, dz > 0 and dz or nil
 end
 function RR.Q(v)
     return floor(v * 100 + 0.5)

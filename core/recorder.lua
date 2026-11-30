@@ -397,11 +397,54 @@ local function NotePet(guid, owner)
     at[guid] = time()
     if petsN > K.PET_MAX + K.PET_SLACK then Recorder.PrunePets() end
 end
+local TRINKET_PET = { [23133] = 8836, [23074] = 12473 }
+local TRINKET_WAIT = 1
+local TRINKET_LIFE = 100
+local trinkets = {}
+local function NoteTrinket(srcName, srcFlags, spellId)
+    if not srcName or not srcFlags or band(srcFlags, F_PLAYER) == 0 or band(srcFlags, F_GROUP) == 0 then return end
+    trinkets[#trinkets + 1] = { owner = srcName, npc = TRINKET_PET[spellId], t = GetTime(), spell = spellId }
+    ns.RecPull.Trinket(srcName, spellId)
+end
+local function ClaimTrinket(guid, name)
+    if not guid or ns.GetDB().pets[guid] then return end
+    local npc = ns.NpcKey(guid)
+    if not npc then return end
+    local now = GetTime()
+    for i = #trinkets, 1, -1 do
+        if now - trinkets[i].t > TRINKET_LIFE then table.remove(trinkets, i) end
+    end
+    local fresh, old
+    for i = 1, #trinkets do
+        local c = trinkets[i]
+        if c.npc == npc then
+            if now - c.t <= TRINKET_WAIT then
+                fresh = fresh or i
+            else
+                old = old or i
+            end
+        end
+    end
+    local i = fresh or old
+    if not i then return end
+    local c = table.remove(trinkets, i)
+    NotePet(guid, c.owner)
+    ns.RecPull.Summon(c.owner, name, c.spell)
+    ns.RecPull.Log(guid, name, c.owner, fresh and "trinket" or "trinket.late")
+end
 local function NoteSummon(srcName, srcFlags, dstGUID, dstName, spellId)
     if not srcName or not dstGUID or not srcFlags then return end
     if band(srcFlags, F_PLAYER) == 0 or band(srcFlags, F_GROUP) == 0 then return end
     NotePet(dstGUID, srcName)
     ns.RecPull.Summon(srcName, dstName, spellId)
+    ns.RecPull.Log(dstGUID, dstName, srcName, "summon")
+    local npc = #trinkets > 0 and ns.NpcKey(dstGUID)
+    for i = 1, npc and #trinkets or 0 do
+        if trinkets[i].npc == npc and trinkets[i].owner == srcName then
+            table.remove(trinkets, i)
+            break
+        end
+    end
 end
 local healStart
 local function HealStart()
@@ -529,6 +572,12 @@ local function RecordEvent(ts, ...)
     NoteClass(srcGUID, srcName, srcFlags)
     NoteClass(dstGUID, dstName, dstFlags)
     if sub == "SPELL_SUMMON" then NoteSummon(srcName, srcFlags, dstGUID, dstName, spellId) end
+    if TRINKET_PET[spellId] and sub == "SPELL_CAST_SUCCESS" then
+        NoteTrinket(srcName, srcFlags, spellId)
+    elseif trinkets[1] then
+        ClaimTrinket(srcGUID, srcName)
+        ClaimTrinket(dstGUID, dstName)
+    end
     local seg = ns.GetDB().live
     if not seg then
         ns.Store.Open(ts)

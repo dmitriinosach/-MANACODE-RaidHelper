@@ -164,6 +164,101 @@ local function KeepRaw()
     end
     Out({ T(on and "dev.raw.out.on" or "dev.raw.out.off") })
 end
+local function Relabel(key, text)
+    local b = View.btn[key]
+    if b then
+        b:SetText(text)
+        b.tipTitle = text
+    end
+end
+local BG_MIN = 2
+local BG_HITCH = 0.1
+local BG_GC_KB = 1024
+local BG_KEEP = 80
+local bg = { on = false, t0 = 0, mem = 0, last = {}, lines = {} }
+local bgFrame
+local function Sec(v)
+    return ns.Dec(format("%.1f", v))
+end
+local function BgLine(kind, text)
+    local now = GetTime()
+    local prev = bg.last[kind]
+    bg.last[kind] = now
+    local line = format(T("dev.bg.line"), Sec(now - bg.t0), text)
+    if prev then line = line .. format(T("dev.bg.gap"), Sec(now - prev)) end
+    ns.Print(line)
+    local list = bg.lines
+    list[#list + 1] = line
+    if #list > BG_KEEP then table.remove(list, 1) end
+    if lines == list then
+        offset = #list
+        Render()
+    end
+end
+local function Caller()
+    local s = debugstack and debugstack(3, 8, 0) or ""
+    local name = s:match("AddOns[\\/]([^\\/]+)[\\/]")
+    if name then return name end
+    return s:find("FrameXML", 1, true) and "Blizzard" or "?"
+end
+local function OnInspect(unit)
+    if not bg.on then return end
+    BgLine("inspect", format(T("dev.bg.inspect"), (unit and UnitName(unit)) or tostring(unit), Caller()))
+end
+local function OnSlow(key, ms)
+    BgLine(key, format(T("dev.bg.slow"), key, Sec(ms)))
+end
+local function BgStep(_, elapsed)
+    local mem = collectgarbage("count")
+    if elapsed >= BG_HITCH then
+        local gc = bg.mem - mem > BG_GC_KB
+        BgLine("hitch", format(T(gc and "dev.bg.hitch.gc" or "dev.bg.hitch"), floor(elapsed * 1000 + 0.5)))
+    end
+    bg.mem = mem
+end
+local function BgEvent()
+    BgLine("ready", T("dev.bg.ready"))
+end
+local function BgLabel()
+    return format(T("dev.chk.bglog"), T(bg.on and "dev.dummy.on" or "dev.dummy.off"))
+end
+local function BgLog()
+    bg.on = not bg.on
+    if not bgFrame then
+        bgFrame = CreateFrame("Frame")
+        bgFrame:Hide()
+        bgFrame:SetScript("OnUpdate", BgStep)
+        bgFrame:SetScript("OnEvent", BgEvent)
+    end
+    if bg.on then
+        bg.t0, bg.mem, bg.last, bg.lines = GetTime(), collectgarbage("count"), {}, { T("dev.bg.out.on") }
+        ns.Prof.log = { min = BG_MIN, fn = OnSlow }
+        bgFrame:RegisterEvent("INSPECT_TALENT_READY")
+        bgFrame:Show()
+        Out(bg.lines)
+    else
+        ns.Prof.log = nil
+        bgFrame:UnregisterEvent("INSPECT_TALENT_READY")
+        bgFrame:Hide()
+        Out({ T("dev.bg.out.off") })
+    end
+    ns.Print(T(bg.on and "dev.bg.out.on" or "dev.bg.out.off"))
+    Relabel("bglog", BgLabel())
+end
+if type(hooksecurefunc) == "function" and type(NotifyInspect) == "function" then
+    hooksecurefunc("NotifyInspect", OnInspect)
+end
+local function InspLabel()
+    local paused = ns.Specs and ns.Specs.paused
+    return format(T("dev.chk.insp"), T(paused and "dev.dummy.off" or "dev.dummy.on"))
+end
+local function Insp()
+    local S = ns.Specs
+    if not S then return end
+    S.Pause(not S.paused)
+    Relabel("insp", InspLabel())
+    Out({ T(S.paused and "dev.insp.out.off" or "dev.insp.out.on") }, true)
+end
 local function OnBtn(self)
     self.run(self.arg)
 end
@@ -204,7 +299,7 @@ local function BarScroll(v)
 end
 local CHECKS = {
     { "map", Map }, { "auto", Auto }, { "lock", Lock }, { "cpu", Cpu },
-    { "cpulast", CpuLast }, { "spec", Spec }, { "lag", Lag },
+    { "cpulast", CpuLast }, { "spec", Spec }, { "lag", Lag }, { "bglog", BgLog }, { "insp", Insp },
     { "cpulive", function() if ns.CpuLiveView then ns.CpuLiveView.Toggle() end end },
     { "ver", function() if ns.VerToast then ns.VerToast.Demo() end end },
     { "kit", KitPaint }, { "raw", KeepRaw },
@@ -233,7 +328,8 @@ local function BuildParts()
     for i = 1, #CHECKS do
         local key = CHECKS[i][1]
         local text = key == "spec" and SpecLabel() or key == "lag" and LagLabel() or key == "kit" and KitLabel()
-            or key == "raw" and RawLabel() or T("dev.chk." .. key)
+            or key == "raw" and RawLabel() or key == "bglog" and BgLabel() or key == "insp" and InspLabel()
+            or T("dev.chk." .. key)
         local b = Btn(frame, text, T("dev.chk." .. key .. ".tip"), CHECKS[i][2])
         parts.checks[i] = b
         View.btn[key] = b

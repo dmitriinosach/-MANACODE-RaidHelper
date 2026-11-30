@@ -5,7 +5,10 @@ local STEPS = {
     { key = "tilt", target = "view" },
     { key = "seek", target = "scrub" },
     { key = "pick", target = "fig" },
-    { key = "menu", target = "gear" },
+    { key = "boss", target = "boss", text = "boss", info = true },
+    { key = "foe", target = "foe", text = "foe", info = true },
+    { key = "tactics", target = "ext", text = "tactics", info = true, addon = "ManaCode_Tactics" },
+    { key = "menu", target = "gear", text = 6 },
 }
 local ID = "iso"
 local TURN_MIN = 0.35
@@ -22,17 +25,37 @@ local function Target(def)
     if def.target == "view" then return ui.view end
     if def.target == "scrub" then return ui.scrub end
     if def.target == "gear" then return ui.gearBtn end
+    if def.target == "ext" then
+        local E = ns.ReplayExt
+        local list = E and E.Buttons() or {}
+        for i = 1, #list do
+            if list[i]:IsVisible() then return list[i] end
+        end
+        return ui.view
+    end
+    if def.target == "boss" then
+        local scene = ns.ReplayIso.Scene and ns.ReplayIso.Scene()
+        local fig = scene and ns.ReplayIsoFigs.figs[#scene.tracks + 1]
+        return fig and fig.shown and fig or ui.view
+    end
+    if def.target == "foe" then
+        local FV = ns.ReplayFoesView
+        local strip = FV and FV.Probe().strip
+        return strip and strip:IsShown() and strip or ui.view
+    end
     return st.api.Figure()
 end
 local function Steps()
     local list = {}
     for i = 1, #STEPS do
         local def = STEPS[i]
-        list[i] = {
-            key = def.key, text = ns.T("iso.tour." .. i), wait = true, inset = def.target == "view",
+        if not def.addon or (IsAddOnLoaded and IsAddOnLoaded(def.addon)) then
+        list[#list + 1] = {
+            key = def.key, text = ns.T("iso.tour." .. (def.text or i)), wait = not def.info, inset = def.target == "view",
             target = function() return Target(def) end,
             action = function() st.up, st.down = false, false end,
         }
+        end
     end
     return list
 end
@@ -78,7 +101,7 @@ end
 function Tour.Probe()
     local p = KT.Probe()
     local on = KT.Active(ID)
-    return { step = on and p.index or 0, steps = #STEPS, shown = on, done = on and p.done, key = on and p.key or nil,
+    return { step = on and p.index or 0, steps = #Steps(), shown = on, done = on and p.done, key = on and p.key or nil,
              target = on and p.target or nil, glow = on and p.ring ~= nil and p.ring:IsShown(), skip = p.skip,
              next = p.next, box = p.card, w = p.w }
 end

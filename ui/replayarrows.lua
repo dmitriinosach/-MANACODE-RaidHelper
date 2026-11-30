@@ -16,6 +16,8 @@ local MIN_LEN = 14
 local ICON = 14
 local ALL_A = 0.55
 local DIM_A = 0.18
+local FOCUS_W = 5
+local FOCUS_HEAD = 1.5
 local MODES = { all = true, focus = true, off = true }
 local V = {}
 ns.ReplayArrowsView = V
@@ -25,6 +27,8 @@ local Affine = RD.Affine
 local Replay = ns.Replay
 local AR = ns.ReplayArrows
 local shafts, heads, icons = {}, {}, {}
+local focusShaft
+local focusHead
 local bossIdx = {}
 local used = { arrow = 0, icon = 0 }
 local view
@@ -34,8 +38,11 @@ local st = { focus = nil, data = nil, boss = false, bossK = 1 }
 local probe = { arrows = 0, heal = 0, boss = 0, icons = 0, toBoss = 0, toAdd = 0, short = 0, off = 0 }
 local iconOf = {}
 local Tex = RD.Tex
-function V.Build(v, layer)
+function V.Build(v, layer, over)
     view = v
+    focusShaft = Tex(over or layer, LINE, "ARTWORK")
+    focusHead = Tex(over or layer, CONE, "ARTWORK")
+    probe.shaft = focusShaft
     for i = 1, ARROW_DRAW + BOSS_DRAW do
         shafts[i] = Tex(layer, LINE, "BORDER")
         heads[i] = Tex(layer, CONE, "BORDER")
@@ -52,7 +59,15 @@ end
 local function HideRange(list, from, to)
     for i = from + 1, to do list[i]:Hide() end
 end
+local function HideFocus()
+    if focusShaft and focusShaft:IsShown() then
+        focusShaft:Hide()
+        focusHead:Hide()
+    end
+    probe.focus = false
+end
 local function HideAll()
+    HideFocus()
     HideRange(shafts, 0, used.arrow)
     HideRange(heads, 0, used.arrow)
     HideRange(icons, 0, used.icon)
@@ -65,6 +80,7 @@ function V.Use(scene)
     HideRange(shafts, 0, #shafts)
     HideRange(heads, 0, #heads)
     HideRange(icons, 0, #icons)
+    HideFocus()
     for i = 1, #icons do icons[i].tex = nil end
     used.arrow, used.icon = 0, 0
 end
@@ -165,23 +181,36 @@ function V.Place(scene, cam, t)
     probe.short, probe.off = 0, 0
     local na, ni, nh, nb, nTo, nAdd = 0, 0, 0, 0, 0, 0
     local lanes = data.lanes
+    local focusOn = false
+    local UV = ns.ReplayUnitsView
     for k = 1, off and 0 or #scene.tracks do
         local name = scene.tracks[k].name
         local mine = name == focus
-        local lane = (mode == "all" or mine) and lanes[k]
+        local lane = (mode == "all" or mine) and not (UV and UV.Quiet(k)) and lanes[k]
         local s = lane and scene.states[k]
         if s and s.vis and not s.dead and na < ARROW_DRAW then
             local tg, heal = AR.At(lane, t)
             if tg and tg ~= k then
                 local bx, by, okB = Target(scene, cam, tg, t)
                 local ax, ay, kA = Screen(cam, scene, s.x, s.y)
-                if okB and kA > 0 then
+                if okB and kA > 0 and mine and focusShaft then
+                    local ok = V.Arrow(focusShaft, focusHead, ax, ay, bx, by, FOCUS_W, HEAD_L * FOCUS_HEAD,
+                        HEAD_W * FOCUS_HEAD, GAP, SIDE)
+                    if ok then
+                        focusOn = true
+                        local r, g, b, a = Kit.Color(heal and "sem.rep.aimHeal" or "sem.rep.aimHit")
+                        focusShaft:SetVertexColor(r, g, b, a)
+                        focusHead:SetVertexColor(r, g, b, a)
+                        if heal then nh = nh + 1 end
+                        if tg == 0 then nTo = nTo + 1 elseif type(tg) == "table" then nAdd = nAdd + 1 end
+                    end
+                elseif okB and kA > 0 then
                     local ok, mx, my = V.Arrow(shafts[na + 1], heads[na + 1], ax, ay, bx, by,
-                        mine and LINE_W + 1 or LINE_W, HEAD_L, HEAD_W, GAP, SIDE)
+                        LINE_W, HEAD_L, HEAD_W, GAP, SIDE)
                     if ok then
                         na = na + 1
                         local r, g, b, a = Kit.Color(heal and "sem.rep.aimHeal" or "sem.rep.aimHit")
-                        a = a * (mine and 1 or focus and DIM_A or ALL_A)
+                        a = a * (focus and DIM_A or ALL_A)
                         shafts[na]:SetVertexColor(r, g, b, a)
                         heads[na]:SetVertexColor(r, g, b, a)
                         if heal then nh = nh + 1 end
@@ -192,17 +221,31 @@ function V.Place(scene, cam, t)
         end
     end
     local b = scene.bossState
-    if b and b.vis and not b.dead then
+    local bodies = scene.layers and scene.layers.bodies
+    local mainOk = b and b.vis and not b.dead
+    if mainOk or bodies then
         local m = AR.BossAt(data.boss, t, bossIdx, BOSS_DRAW)
         if m > 0 then
-            local ax, ay, kA = Screen(cam, scene, b.x, b.y)
+            local mx0, my0, mk0 = 0, 0, 0
+            if mainOk then mx0, my0, mk0 = Screen(cam, scene, b.x, b.y) end
             for q = 1, m do
                 local j = bossIdx[q]
                 local tk = data.boss.G[j]
+                local src = data.boss.S and data.boss.S[j]
+                local body
+                for i = 1, src and bodies and #bodies or 0 do
+                    if bodies[i].guid == src then body = bodies[i] end
+                end
+                local ax, ay, kA = mx0, my0, mainOk and mk0 or 0
+                if body then
+                    local okA
+                    ax, ay, okA = Target(scene, cam, body, t)
+                    kA = okA and 1 or 0
+                end
                 local bx, by, okB = Target(scene, cam, tk, t)
                 if kA > 0 and okB then
                     local ok, mx, my
-                    if tk == b.hk then
+                    if not body and tk == b.hk then
                         ok, mx, my = true, (ax + bx) / 2, (ay + by) / 2
                     else
                         local w = st.boss and (LINE_W + 1) * st.bossK or LINE_W + 1
@@ -227,7 +270,15 @@ function V.Place(scene, cam, t)
     HideRange(heads, na, used.arrow)
     HideRange(icons, ni, used.icon)
     used.arrow, used.icon = na, ni
-    probe.arrows, probe.heal, probe.boss, probe.icons, probe.toBoss, probe.toAdd = na, nh, nb, ni, nTo, nAdd
+    if focusOn then
+        focusShaft:Show()
+        focusHead:Show()
+        probe.focus = true
+    else
+        HideFocus()
+    end
+    probe.arrows, probe.heal, probe.boss, probe.icons, probe.toBoss, probe.toAdd = na + (focusOn and 1 or 0), nh, nb, ni,
+        nTo, nAdd
 end
 function V.Probe()
     return probe

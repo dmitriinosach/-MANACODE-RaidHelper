@@ -1,6 +1,7 @@
 local ADDON, ns = ...
 ManaCodeRaidHelper = ns
 ns.ADDON = ADDON
+ns.KitPrefix = "HTP_FailWatch"
 ns.L = {}
 ns.LEN = {}
 ns.LES = {}
@@ -260,7 +261,18 @@ function Prof.OnceEnd(key)
 end
 function Prof.Wrap(key, fn)
     local w = function(...)
-        if not fight and not win and not Prof.on then return fn(...) end
+        if not fight and not win and not Prof.on then
+            local log = Prof.log
+            local t = GetTime()
+            if not log or (cur and curT == t) then return fn(...) end
+            cur, curT = key, t
+            local p0 = debugprofilestop()
+            fn(...)
+            local ms = debugprofilestop() - p0
+            cur = nil
+            if ms >= log.min then log.fn(key, ms) end
+            return
+        end
         local t = GetTime()
         local outer = cur
         if outer and curT ~= t then outer = nil end

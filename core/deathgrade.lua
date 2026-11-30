@@ -18,6 +18,8 @@ local ENRAGE_HOLD = 3
 local WAVE_SHARE = 0.6
 local TRANQ_CD = 8
 local RISE = 5
+local AGGRO = 5
+local HOLD_SLACK = 1
 local HUNTER = "HUNTER"
 local SATED = { 57723, 57724 }
 local RANK = { red = 3, yellow = 2, green = 1 }
@@ -27,7 +29,7 @@ local DG = {}
 ns.DeathGrade = DG
 function DG.Watch(def)
     local SK = ns.SpellKey
-    local gw = { names = {}, locks = {}, sated = {}, host = {} }
+    local gw = { names = {}, locks = {}, sated = {}, host = {}, hold = {}, pulls = {} }
     for id, lock in pairs(ns.lockouts or {}) do
         if type(lock) == "table" then
             gw.names[SK(id)] = true
@@ -80,6 +82,44 @@ function DG.Aura(gw, byName, ts, sub, guid, name, spell)
             p.linkOff = ts
         end
     end
+end
+local function DiedIn(p, from, to)
+    local list = p and p.deathAt
+    for i = list and #list or 0, 1, -1 do
+        if list[i] < from then return false end
+        if list[i] <= to then return true end
+    end
+    return false
+end
+function DG.Hold(gw, byName, ts, guid, name, who)
+    if not guid then return end
+    local h = gw.hold[guid]
+    if not h then
+        h = {}
+        gw.hold[guid] = h
+    end
+    if not who then
+        if h.who then h.who, h.lost = nil, ts end
+        return
+    end
+    if who == h.who then
+        h.seen = ts
+        return
+    end
+    local prev = h.who or (h.lost and ts - h.lost <= ns.threatData.bridge and h.last)
+    if prev and prev ~= who and not DiedIn(byName[prev], h.seen - HOLD_SLACK, ts) then
+        gw.pulls[#gw.pulls + 1] = { t = ts, who = who, name = name }
+    end
+    h.who, h.last, h.lost, h.seen = who, who, nil, ts
+end
+local function Pulled(gw, p, d, k)
+    if p.role == "tank" or not k.src then return false end
+    local list = gw.pulls
+    for i = #list, 1, -1 do
+        local e = list[i]
+        if e.t <= d.t and d.t - e.t <= AGGRO and e.who == p.name and e.name == k.src then return true end
+    end
+    return false
 end
 function DG.Host(gw, e, guid)
     local h = guid and gw.host[guid]
@@ -425,6 +465,11 @@ local function Judge(ctx, p, d)
         return Ready(d, ready, n, fast)
     end
     if p.role == "tank" and Tank(ctx, p, d, k, most, react, ready, n) then return end
+    if Pulled(ctx.gw, p, d, k) then
+        d.aggro = k.src
+        Set(d, "red", "aggro")
+        return Ready(d, ready, n, fast)
+    end
     if used then
         d.used = used
         return Set(d, "green", "used")

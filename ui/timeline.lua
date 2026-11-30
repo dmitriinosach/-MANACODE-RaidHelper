@@ -41,7 +41,7 @@ K.TOPPAD = 6
 K.NAMEX = 3
 K.SKULLSZ = 16
 K.ZEROBAR = 2
-K.CFGICON = 14
+K.CFGICON = 16
 K.BARGAP = 4
 K.GLUEPX = 2
 K.LANEMAX = 600
@@ -1386,7 +1386,6 @@ local function BuildTools()
         if cfg.icon then
             cfg.icon:SetWidth(K.CFGICON)
             cfg.icon:SetHeight(K.CFGICON)
-            Kit.Tint(cfg.icon, "text.title")
         end
         cfg.tipTitle = ns.T("tl.cfg")
         cfg.onClick = function(self) TL.ConfigMenu(self) end

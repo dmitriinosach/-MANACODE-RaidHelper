@@ -6,6 +6,7 @@ local min = math.min
 local STATUS_PERIOD = 0.5
 local STILL = { after = 0.5, step = 0.1 }
 local FOCUS_DIM = 0.4
+local FOCUS_DIM_STRONG = 0.22
 local HUGE = 1e9
 local START = -HUGE
 local Iso = { dev = false }
@@ -23,7 +24,7 @@ local dim = IsoBuild.dim
 local ui = {}
 local run = {
     t = 0, playing = false, speed = 1, camDirty = true, fitZoom = 1,
-    focusA = {}, roles = {}, focusHeal = false,
+    focusA = {}, quiet = {}, roles = {}, focusHeal = false,
     figScale = 1, deathShown = -1,
     marksDirty = true, stripUsed = 0,
     tilt3 = START_TILT, persp3 = START_PERSP, flat = false, loading = false,
@@ -180,11 +181,15 @@ local function Tick(self, elapsed)
     ns.ReplaySpreadView.Place(scene, cam, run.t)
     ns.ReplayCueView.Place(scene, cam, run.t)
     ns.ReplayArrowsView.Place(scene, cam, run.t)
+    if ns.ReplayExt then ns.ReplayExt.Place() end
     Soul.Place(base, scene, run.t)
     if ns.ReplayModeView then ns.ReplayModeView.Alpha(scene, run.t, run.focusA) end
     PlaceFigures(elapsed)
-    ns.ReplayUnitsView.Place(scene, run.t, figs, #scene.tracks, cam.zoom / max(1e-6, run.fitZoom), cam)
+    ns.ReplayUnitsView.Place(scene, run.t, figs, #scene.tracks, cam.zoom / max(1e-6, run.fitZoom), cam, afigs)
+    local TV = ns.ReplayThreatView
+    TV.Place(figs[#scene.tracks + 1], TV.Selected() and LayersView.ThreatRow(scene, run.t) or nil)
     if ns.ReplayRaidView then ns.ReplayRaidView.Place(run.t) end
+    if ns.ReplayFoesView then ns.ReplayFoesView.Place(scene, run.t, figs) end
     if ns.ReplayModeView then ns.ReplayModeView.Place(scene, figs) end
     ns.ReplayFeed.Update(run.t - scene.pull)
     PlaceDeaths()
@@ -206,24 +211,28 @@ local function Tick(self, elapsed)
 end
 local function ApplyFocus()
     local scene = run.scene
-    local A = run.focusA
+    local A, Q = run.focusA, run.quiet
     for k = 1, #A do A[k] = nil end
+    for k in pairs(Q) do Q[k] = nil end
+    local strong = Saved().strong ~= false
     if ns.ReplayModeView then ns.ReplayModeView.Focus(run.focus) end
     if scene and run.focus and not (ns.ReplayModeView and ns.ReplayModeView.Active()) then
         for k = 1, #scene.tracks do
             local name = scene.tracks[k].name
             local role = run.roles[name]
             local keep = name == run.focus or role == "tank" or (run.focusHeal and role == "heal")
-            A[k] = keep and 1 or FOCUS_DIM
+            A[k] = keep and 1 or strong and FOCUS_DIM_STRONG or FOCUS_DIM
+            if strong and not keep then Q[k] = true end
         end
     end
+    ns.ReplayUnitsView.SetQuiet(Q)
     for k = 1, run.figCount do figs[k].alpha = nil end
     LayersView.Focus(run.focus)
     ns.ReplayUnitsView.Focus(run.focus)
     if ns.ReplayRaidView then ns.ReplayRaidView.Focus(run.focus) end
     ns.ReplayArrowsView.Focus(run.focus)
     IsoBuild.ShowFocus(run.focus)
-    Bar.Focus(run.focus)
+    if Bar.Focus(run.focus) then IsoBuild.Refit() end
     Follow.Apply()
 end
 local function SetFocus(name)
@@ -267,6 +276,10 @@ end
 local function SetHeal(on)
     run.focusHeal = on and true or false
     Saved().focusHeal = run.focusHeal
+    ApplyFocus()
+end
+local function SetStrong(on)
+    Saved().strong = (not on) and false or nil
     ApplyFocus()
 end
 local function ApplySeek()
@@ -338,6 +351,7 @@ SwapScene = function(sc)
     ns.ReplayCueView.Use(sc)
     ns.ReplayArrowsView.Use(sc)
     ns.ReplayUnitsView.Use(sc)
+    if ns.ReplayFoesView then ns.ReplayFoesView.Use(sc) end
     ConfigFigure(figs[#sc.tracks + 1], nil, sc)
     UseFloor(sc.room)
     ResetCamera(false)
@@ -363,8 +377,10 @@ local function UseScene(scene)
     ns.ReplaySpreadView.Use(scene)
     ns.ReplayCueView.Use(scene)
     ns.ReplayArrowsView.Use(scene)
+    ns.ReplayThreatView.Select(false)
     ns.ReplayUnitsView.Use(scene)
     if ns.ReplayRaidView then ns.ReplayRaidView.Use(scene, run.roles) end
+    if ns.ReplayFoesView then ns.ReplayFoesView.Use(scene) end
     Soul.Use(scene)
     run.feedHas = ns.ReplayFeed.Use(scene.layers)
     if ns.ReplayModeView then ns.ReplayModeView.Use(scene, run.roles) end
@@ -392,7 +408,7 @@ local function UseScene(scene)
     Tour.Auto()
 end
 local shared = { ui = ui, run = run, cam = cam, dim = dim, figs = figs, Iso = Iso, Tick = Tick, SetFocus = SetFocus,
-                 SetHeal = SetHeal, UpdateSceneBtn = UpdateSceneBtn, PlaceFloor = PlaceFloor, StepFight = StepFight }
+                 SetHeal = SetHeal, SetStrong = SetStrong, UpdateSceneBtn = UpdateSceneBtn, PlaceFloor = PlaceFloor, StepFight = StepFight }
 IsoCam.Bind(shared)
 IsoFigs.Bind(shared)
 IsoBuild.Bind(shared)
@@ -414,6 +430,7 @@ local function DropViews()
     for k = 1, #strips do strips[k]:Hide() end
     run.stripUsed = 0
     for k = 1, #dots do dots[k]:Hide() end
+    ns.ReplayFloorView.Use(nil)
     Geo.Use(nil)
     LayersView.Use(nil)
     Realm.Use(nil)
@@ -422,9 +439,11 @@ local function DropViews()
     ns.ReplayClassView.Use(nil)
     ns.ReplayUnitsView.Use(nil)
     if ns.ReplayRaidView then ns.ReplayRaidView.Use(nil) end
+    if ns.ReplayFoesView then ns.ReplayFoesView.Use(nil) end
     ns.ReplaySpreadView.Use(nil)
     ns.ReplayCueView.Use(nil)
     ns.ReplayArrowsView.Use(nil)
+    if ns.ReplayExt then ns.ReplayExt.Hide() end
     Soul.Use(nil)
     ns.ReplayFeed.Use(nil)
     if ns.ReplayModeView then ns.ReplayModeView.Use(nil) end
@@ -554,11 +573,6 @@ function Iso.SetGeo(on, quiet)
     end
     UpdateCamUi()
     if not quiet then ns.Print(ns.T(Geo.on and "iso.geo.on" or "iso.geo.off")) end
-end
-function Iso.SetThrone(mode)
-    Saved().throne = mode
-    ns.ReplayLive.SetThrone(mode)
-    run.camDirty = true
 end
 function Iso.BarsFrame()
     if not ui.frame then Build() end

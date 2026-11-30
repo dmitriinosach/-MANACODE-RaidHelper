@@ -17,6 +17,7 @@ local CAST_GAP = 3
 local CAST_MAX = 16
 local OWN_MAX = 24
 local BIG_MAX = 3
+local TOP_MAX = 3
 local DEATH_BACK = 1
 local DEATH_AHEAD = 8
 local KILL_SLACK = 0.3
@@ -40,7 +41,7 @@ local PREVIEW_KINDS = { skull = true, death = true, killer = true, hit = true, a
                         stack = true, chased = true, blast = true, emote = true }
 local DP = {}
 ns.DeathPreview = DP
-DP.BEFORE, DP.AFTER, DP.BIN, DP.AURA_ROWS = BEFORE, AFTER, BIN, AURA_ROWS
+DP.BEFORE, DP.AFTER, DP.BIN, DP.AURA_ROWS, DP.TOP_MAX = BEFORE, AFTER, BIN, AURA_ROWS, TOP_MAX
 function DP.Wants(kind)
     return kind ~= nil and PREVIEW_KINDS[kind] == true
 end
@@ -79,6 +80,7 @@ local function New(who, at, death)
                  from = at - before, to = at + after, bin = BIN, n = n,
                  dmg = {}, abs = {}, heal = {}, over = {}, hpT = {}, hpV = {}, hpMax = 0,
                  bigT = {}, bigV = {}, bigId = {}, bigLabel = {}, kbV = 0, kbOver = 0,
+                 srcLabel = {}, srcId = {}, srcV = {}, srcAt = {}, topLabel = {}, topId = {}, topV = {},
                  auraId = {}, auraLabel = {}, auraMax = {}, auraCover = {}, auraLive = {}, auraSrc = {}, rows = {}, extra = 0,
                  spanAura = {}, spanFrom = {}, spanTo = {}, spanStack = {},
                  castT = {}, castId = {}, castLabel = {}, castSrc = {}, ownT = {},
@@ -208,6 +210,28 @@ local function EnemyCast(pv, st, ts, id, label, src)
     if k > CAST_MAX then return end
     pv.castT[k], pv.castId[k], pv.castLabel[k], pv.castSrc[k] = ts, id or false, label, src or ""
 end
+local function Source(pv, label, id, net)
+    local k = pv.srcAt[label]
+    if not k then
+        k = #pv.srcLabel + 1
+        pv.srcAt[label] = k
+        pv.srcLabel[k], pv.srcId[k], pv.srcV[k] = label, id or false, 0
+    end
+    pv.srcV[k] = pv.srcV[k] + net
+end
+local function TopSources(pv)
+    local order = {}
+    for k = 1, #pv.srcLabel do order[k] = k end
+    table.sort(order, function(a, b)
+        if pv.srcV[a] ~= pv.srcV[b] then return pv.srcV[a] > pv.srcV[b] end
+        return pv.srcLabel[a] < pv.srcLabel[b]
+    end)
+    for i = 1, min(TOP_MAX, #order) do
+        local k = order[i]
+        pv.topLabel[i], pv.topId[i], pv.topV[i] = pv.srcLabel[k], pv.srcId[k], pv.srcV[k]
+    end
+    pv.srcAt = nil
+end
 local function Hit(pv, ts, sub, swing, srcName, a1, a2, a3, a4, a5, a6, a7, a9)
     local amount, over, absorbed, id, label
     if sub == "ENVIRONMENTAL_DAMAGE" then
@@ -222,7 +246,11 @@ local function Hit(pv, ts, sub, swing, srcName, a1, a2, a3, a4, a5, a6, a7, a9)
     local b = DP.BinOf(pv, ts)
     pv.dmg[b] = pv.dmg[b] + amount
     pv.abs[b] = pv.abs[b] + absorbed
-    if ts <= pv.sumTo and ts > pv.sumFrom then pv.dmgSum = pv.dmgSum + amount - over + absorbed end
+    if ts <= pv.sumTo and ts > pv.sumFrom then
+        local net = amount - over + absorbed
+        pv.dmgSum = pv.dmgSum + net
+        if net > 0 then Source(pv, label, id, net) end
+    end
     if amount > 0 then Big(pv, ts, amount, id, label) end
     if pv.death and ts <= pv.at + KILL_SLACK and (over > 0 or pv.kbOver == 0) then
         pv.kbT, pv.kbV, pv.kbOver, pv.kbId, pv.kbLabel, pv.kbSrc = ts, amount, over, id, label, srcName
@@ -573,6 +601,7 @@ function DP.Build(fight, idx, who, at, death)
     HpMarks(pv)
     PickRows(pv)
     SortCasts(pv)
+    TopSources(pv)
     for id, label in pairs(st.locks) do
         if label then pv.lockId, pv.lockLabel = id, label end
     end

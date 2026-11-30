@@ -12,6 +12,8 @@ local WHITE = "Interface\\Buttons\\WHITE8X8"
 local CIRCLE = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
 local SIDE_TEX = ART .. "chip_side"
 local ARC_TEX = ART .. "hparc"
+local HALF_TEX = ART .. "hphalf"
+local SPLIT_TRACK = "sem.rep.splitTrack"
 local RES = {
     [128] = { ring = ART .. "ring128", disc = ART .. "disc128", share = 0.035 },
     [256] = { ring = ART .. "ring256", disc = ART .. "disc256", share = 0.0325 },
@@ -65,12 +67,12 @@ local NEXT = { disc = "chip", chip = "vol", vol = "disc" }
 local ROLE_TOKEN = { tank = "sem.rep.tank", heal = "sem.rep.heal", boss = "sem.lane.boss", add = "sem.rep.add" }
 local ADD_FIT = 0.74
 local SKULL_K = 0.45
-local SKULL_IN = 0.1
+local SKULL_IN = (1 - math.sqrt(0.5)) / 2
 local ADD_TOKEN = "sem.rep.add"
 local DD_TOKEN = "sem.rep.dd"
 local DD_ARC = "sem.rep.ddHp"
-local PCT_SIZE = 9
-local PCT_H = 10
+local PCT_SIZE = 10
+local PCT_H = 11
 local PCT_BIG_SIZE = 13
 local PCT_BIG_H = 14
 local PCT_GAP = 1
@@ -87,7 +89,7 @@ local Figs = { KINDS = KINDS, ARC_N = ARC_N, ARC_TEX = ARC_TEX }
 ns.ReplayFigs = Figs
 local Kit = ns.Kit
 local RD = ns.ReplayDraw
-local st = { kind = "chip", hp = true, hpSaved = true, big = false, arcOk = true, px = 1 }
+local st = { kind = "chip", hp = true, hpSaved = true, big = false, arcOk = true, px = 1, split = true, halfOk = true }
 local Saved = RD.Saved
 function Figs.Kind()
     return st.kind
@@ -103,12 +105,38 @@ function Figs.Load()
     local was = st.kind
     st.kind = NEXT[v] and v or "chip"
     st.hpSaved = Figs.HpOn()
+    st.split = Saved().ring ~= "plain"
     st.hp = st.hpSaved or st.big
     UpdateButton()
     if was ~= st.kind and Figs.Refresh then Figs.Refresh() end
 end
 local function NoHp(fig)
     return (fig.isBoss and not fig.bossHp) or (fig.isAdd and not fig.addHp) or false
+end
+local function Split(fig)
+    return st.split and st.arcOk and st.halfOk and st.kind ~= "vol" and not fig.isBoss and not fig.isAdd
+end
+function Figs.SplitOn()
+    return Saved().ring ~= "plain"
+end
+function Figs.SetSplit(on)
+    st.split = on and true or false
+    Saved().ring = (not st.split) and "plain" or nil
+    if Figs.Refresh then Figs.Refresh() end
+end
+local function HalfFrame(tex, f, flip)
+    local col = (f - 1) % ARC_COLS
+    local row = floor((f - 1) / ARC_COLS)
+    local l, r = (col * ARC_F + ARC_IN) / ARC_W, ((col + 1) * ARC_F - ARC_IN) / ARC_W
+    local t, b = (row * ARC_F + ARC_IN) / ARC_H, ((row + 1) * ARC_F - ARC_IN) / ARC_H
+    if flip then tex:SetTexCoord(r, l, t, b) else tex:SetTexCoord(l, r, t, b) end
+end
+function Figs.SplitMana(fig, v)
+    if not fig.mpHalf then return end
+    local f = v and v > 0 and Figs.ArcOf(v) or 0
+    if fig.mpF == f then return end
+    fig.mpF = f
+    if f > 0 then HalfFrame(fig.mpHalf, f, true) end
 end
 local function Arc(fig)
     return st.hp and st.arcOk and not NoHp(fig) and st.kind ~= "chip"
@@ -130,6 +158,7 @@ function Figs.Rim(fig, over)
     if fig.mcPaint ~= mc then fig.mcPaint, fig.sQ = mc, nil end
     local tok = fig.rimOver or (mc and "sem.rep.mc") or (fig.dusk and "sem.rep.duskRim") or fig.rimTok
     if tok == DD_TOKEN and Arc(fig) then tok = DD_ARC end
+    if tok == fig.rimTok and Split(fig) then tok = SPLIT_TRACK end
     fig.rimNow = tok
     Kit.Hue(fig.ring, tok)
     local _, _, _, a = Kit.Color(tok)
@@ -224,6 +253,16 @@ function Figs.Build(fig)
     fig.ring = fig:CreateTexture(nil, "ARTWORK")
     fig.trail:SetAllPoints(fig.ring)
     fig.trail:Hide()
+    fig.hpHalf = fig:CreateTexture(nil, "OVERLAY")
+    st.halfOk = fig.hpHalf:SetTexture(HALF_TEX) and true or false
+    fig.hpHalf:SetAllPoints(fig.ring)
+    Kit.Hue(fig.hpHalf, "sem.rep.splitHp")
+    fig.hpHalf:Hide()
+    fig.mpHalf = fig:CreateTexture(nil, "OVERLAY")
+    fig.mpHalf:SetTexture(HALF_TEX)
+    fig.mpHalf:SetAllPoints(fig.ring)
+    Kit.Hue(fig.mpHalf, "sem.rep.splitMana")
+    fig.mpHalf:Hide()
     fig.icon = fig:CreateTexture(nil, "ARTWORK")
     ns.ReplayShield.Build(fig)
     fig.dot = fig:CreateTexture(nil, "OVERLAY")
@@ -234,6 +273,11 @@ function Figs.Build(fig)
     Kit.Text(fig.pct, "sem.rep.pct")
     fig.pct:Hide()
     fig.rimTok = DD_TOKEN
+end
+function Figs.Face(boss)
+    local icon = boss and ns.encFaces and ns.encFaces[boss]
+    if not icon then return nil end
+    return ART .. "face\\" .. string.lower(icon:match("([^\\]+)$"))
 end
 function Figs.Config(fig, class, role)
     if role ~= "boss" then fig.face = nil end
@@ -350,7 +394,7 @@ local function Skin(fig)
     local lead = fig.role == "tank" or fig.role == "heal"
     if fig.role == "boss" and fig.face then
         fig.icon:SetTexture(fig.face)
-        fig.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+        fig.icon:SetTexCoord(0, 1, 0, 1)
         if not fig.skull then fig.skull = fig:CreateTexture(nil, "OVERLAY") end
         Kit.Icon.Mark(fig.skull, ns.replayFeed.glyphs.boss.mark)
     elseif fig.role == "boss" then
@@ -476,14 +520,14 @@ local function Dead(fig, inner, flat)
     fig.pctWant = false
     BadgesOver(fig, false)
 end
-local function PlaceSkull(fig, size)
+local function PlaceSkull(fig, size, h)
     fig.skullWant = fig.skull ~= nil and fig.face ~= nil
     if not fig.skullWant then return end
     local s = size * SKULL_K
     fig.skull:ClearAllPoints()
     fig.skull:SetWidth(max(1, s))
     fig.skull:SetHeight(max(1, s))
-    fig.skull:SetPoint("CENTER", fig.icon, "TOPRIGHT", -s * SKULL_IN, -s * SKULL_IN)
+    fig.skull:SetPoint("CENTER", fig.icon, "TOPRIGHT", -size * SKULL_IN, -(h or size) * SKULL_IN)
 end
 local function Alive(fig)
     fig.icon:SetDesaturated(false)
@@ -575,7 +619,8 @@ local function Draw(fig, dead, scale, flat, lift, hp)
     local d = DISC * scale * (fig.isBoss and BOSS_K or 1)
     local R = Res(fig, d)
     local chip = st.kind == "chip"
-    local arc = Arc(fig) and Figs.ArcOf(hp) or nil
+    local split = Split(fig)
+    local arc = split and ARC_N or Arc(fig) and Figs.ArcOf(hp) or nil
     local share, edge = RingTex(fig, R, arc)
     if fig.ringTex ~= ARC_TEX then arc = nil end
     local inner = d * (1 - 2 * (edge + share)) + 2 * TUCK
@@ -596,7 +641,10 @@ local function Draw(fig, dead, scale, flat, lift, hp)
     end
     fig.tall = tall + base
     fig.standWant = false
-    if chip then
+    if chip and base > 0 and not dead then
+        Put(fig.shadow, fig, d * DROP_K, d * DROP_K * flat, 0, -d * flat * (DROP_K - 1))
+        Kit.Hue(fig.shadow, "sem.rep.dropSoft")
+    elseif chip then
         Put(fig.shadow, fig, d * CHIP_DROP_K, d * CHIP_DROP_K * flat, d * CHIP_DROP_X, -d * flat * CHIP_DROP_X)
         Kit.Hue(fig.shadow, "sem.rep.drop")
     elseif Red(fig) and not dead then
@@ -607,6 +655,14 @@ local function Draw(fig, dead, scale, flat, lift, hp)
         Kit.Hue(fig.shadow, "sem.rep.dropSoft")
     end
     fig.sideWant, fig.trailWant, fig.dotNow = false, false, false
+    fig.splitWant = split and not dead and fig.ringTex == ARC_TEX
+    if fig.splitWant then
+        local f = hp > 0 and Figs.ArcOf(hp) or 0
+        if fig.hpF ~= f then
+            fig.hpF = f
+            if f > 0 then HalfFrame(fig.hpHalf, f, false) end
+        end
+    end
     if dead then
         Dead(fig, inner, flat)
         return
@@ -619,9 +675,9 @@ local function Draw(fig, dead, scale, flat, lift, hp)
     local cy = tall + up
     Put(fig.ring, fig, d, d * flat, 0, cy)
     fig.trailWant = arc ~= nil and arc < ARC_N
-    local fit = (fig.isAdd or fig.face) and ADD_FIT or 1
+    local fit = fig.isAdd and ADD_FIT or 1
     Put(fig.icon, fig, inner * fit, inner * fit * flat, 0, cy)
-    PlaceSkull(fig, inner * fit)
+    PlaceSkull(fig, inner * fit, inner * fit * flat)
     Alive(fig)
     fig.top, fig.hy = cy + d * flat / 2, cy
     fig.under, fig.uw = cy - d * flat / 2, d
@@ -644,7 +700,7 @@ function Figs.Sprite(fig, s, scale, flat, elapsed)
         local n = max(fig.isAdd and 0 or 1, min(100, floor((s.hp or 1) * 100 + 0.5)))
         if fig.pctN ~= n then
             fig.pctN = n
-            fig.pct:SetText(fig.isAdd and n .. "%" or tostring(n))
+            fig.pct:SetText(n .. "%")
             AddHpFill(fig)
         end
     end
@@ -670,6 +726,11 @@ function Figs.Parts(fig, icon, ring)
         Toggle(fig.standCap, on, fig, "standCapOn")
     end
     Toggle(fig.trail, ring and fig.trailWant or false, fig, "trailOn")
+    if fig.hpHalf then
+        local on = ring and fig.splitWant or false
+        Toggle(fig.hpHalf, on and (fig.hpF or 0) > 0, fig, "hpHalfOn")
+        Toggle(fig.mpHalf, on and (fig.mpF or 0) > 0, fig, "mpHalfOn")
+    end
     Toggle(fig.dot, icon and fig.dotNow or false, fig, "dotOn")
     Toggle(fig.pct, icon and fig.pctWant or false, fig, "pctOn")
     if fig.addHpBg then
@@ -681,6 +742,10 @@ function Figs.Parts(fig, icon, ring)
 end
 local function Clock(sec)
     return format("%d:%02d", floor(sec / 60), sec % 60)
+end
+function Figs.DiedText(q, l)
+    local dur = l < 60 and format(ns.T("iso.died.sec"), l) or Clock(l)
+    return format(ns.T("iso.died"), Clock(q), dur)
 end
 function Figs.Died(fig, sec, lying)
     local q = sec and floor(max(0, sec)) or nil
@@ -697,8 +762,7 @@ function Figs.Died(fig, sec, lying)
     if not fig.rip then return end
     if q and (fig.ripQ ~= q or fig.ripL ~= l) then
         fig.ripQ, fig.ripL = q, l
-        local dur = l < 60 and format(ns.T("iso.died.sec"), l) or Clock(l)
-        fig.rip:SetText(format(ns.T("iso.died"), Clock(q), dur))
+        fig.rip:SetText(Figs.DiedText(q, l))
     end
     Toggle(fig.rip, q ~= nil and fig.iconOn == true, fig, "ripOn")
 end
@@ -723,7 +787,7 @@ function Figs.Alpha(figs, order, count, focus)
         local fig = figs[order[i]]
         if fig.shown then
             local a = fig.baseA or 1
-            if stand and fig.sideOn and (not focus or fig.name ~= focus) then
+            if stand and fig.sideOn and (fig.tier or 1) < 3 and (not focus or fig.name ~= focus) then
                 local reach = (fig.tall or 0) + (fig.w or 0) * (fig.flat or 1)
                 for j = i + 1, count do
                     local g = figs[order[j]]
@@ -749,7 +813,9 @@ function Figs.Probe(fig)
     return { kind = st.kind, saved = Saved().figs, textures = n, rim = fig.rimTok, side = fig.sideOn or false,
              res = fig.res, hp = fig.hpNow, arc = fig.ringTex == ARC_TEX and fig.arcF or nil,
              trail = fig.trailOn or false, tall = fig.tall, arcOk = st.arcOk,
-             pct = fig.pctOn and fig.pctN or nil, grow = fig.growK or 1 }
+             pct = fig.pctOn and fig.pctN or nil, grow = fig.growK or 1,
+             split = fig.splitWant or false, hpHalf = fig.hpHalfOn and fig.hpF or nil,
+             mpHalf = fig.mpHalfOn and fig.mpF or nil }
 end
 if ns.Settings and ns.Settings.Section then
     ns.Settings.Section("look", "replay", {

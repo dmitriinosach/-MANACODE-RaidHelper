@@ -756,8 +756,7 @@ local function Watch()
     if combat ~= wasCombat then
         wasCombat = combat
         phase = phase + 1
-        if combat then
-            pickKey = nil
+        if combat and pickKey == nil then
             if not K.RATE[View()] then SetView("dps", true) end
             dirty = true
         end
@@ -768,17 +767,16 @@ local function Watch()
     local k = TopStamp(top)
     if seenTop == nil then seenTop = (time() - (top.to or 0) > K.FRESH) and k or false end
     if combat or k == seenTop then return end
-    if not (GetNumRaidMembers() > 0 and ns.Raid.IsLead()) then
+    if pickKey ~= nil or not (GetNumRaidMembers() > 0 and ns.Raid.IsLead()) then
         seenTop = k
         return
     end
-    local s = pickKey and ns.Summary.Peek(top) or (not pickKey and Ask(top))
+    local s = Ask(top)
     if not s then return end
     seenTop = k
     if manualPhase == phase then return end
     local m = ns.GPList and ns.GPList.Build(top, s)
     if not (m and m.pending > 0) then return end
-    pickKey = nil
     SetView("faults", true)
 end
 local function Rolled()

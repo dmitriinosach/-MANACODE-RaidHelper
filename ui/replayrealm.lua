@@ -236,7 +236,7 @@ function V.Sample(scene, t, figs)
     local b = scene.bossState
     local own = R and R.body or 1
     b.realm = own
-    b.ghost = split and not show[own] and mode == "mine"
+    b.ghost = (split and not show[own] and mode == "mine") or b.idle == true
     if split and not (Core.In(R.boss[own], t) and (show[own] or b.ghost)) then b.vis = false end
     if figs[n + 1] then Figs.Dusk(figs[n + 1], split and mode == "both" and own == 2) end
     local veil = view ~= nil and show[2] and not show[1]

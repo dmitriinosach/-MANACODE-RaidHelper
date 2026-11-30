@@ -327,7 +327,7 @@ function Threat.Finish(b, from, to, bosses, players)
         local prev = nil
         for j = 1, #m.spans do
             local sp = m.spans[j]
-            if prev and prev.to == sp.from and prev.who ~= sp.who and not tanks[sp.who]
+            if prev and sp.from - prev.to <= D.bridge and prev.who ~= sp.who and not tanks[sp.who]
                 and (not players or players[sp.who] ~= nil) and not Taunted(b, sp.who, sp.from) then
                 local p = { t = sp.from, who = sp.who, prev = prev.who, mob = m }
                 m.pulls[#m.pulls + 1] = p
@@ -386,23 +386,26 @@ function Threat.Series(model, who, hitT, hitG)
             h = h + 1
             lastG, lastT = hitG[h], hitT[h]
         end
-        local m = lastG and t - lastT <= D.hitKeep and model.by[lastG] or nil
-        if not (m and Threat.RowAt(m, t)) then m = HeldBy(model, who, t) end
+        local m = HeldBy(model, who, t)
+        if not m then
+            m = lastG and t - lastT <= D.hitKeep and model.by[lastG] or nil
+            if m and not Threat.RowAt(m, t) then m = nil end
+        end
         local raw, ceil, mob = nil, nil, nil
         local r = m and Threat.RowAt(m, t)
         if r then
             mob = m
             local top = r.top
-            for i = 1, #top do
+            if r.who == who then raw = 100 end
+            for i = 1, raw and 0 or #top do
                 if top[i].name == who then
                     raw = top[i].raw
                     break
                 end
             end
             if not raw and #top >= D.top then
-                ceil = top[1].raw
-                for i = 2, #top do
-                    if top[i].raw < ceil then ceil = top[i].raw end
+                for i = 1, #top do
+                    if top[i].name ~= r.who and (not ceil or top[i].raw < ceil) then ceil = top[i].raw end
                 end
             end
         end

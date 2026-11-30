@@ -25,7 +25,7 @@ local function Metrics()
     m.check = max(CHECK, m.btn)
     m.title = max(TITLE_H, ceil(Kit.FontSize("GameFontNormalSmall", true) * 1.15) + 4)
 end
-local st = { rows = {}, rects = {}, items = {}, hasWorld = false, hasThrone = false }
+local st = { rows = {}, rects = {}, items = {}, hasWorld = false }
 local function Opts(prefix, tipPrefix, keys)
     local out = {}
     for i = 1, #keys do
@@ -70,10 +70,17 @@ local function Place()
     st.title:SetPoint("TOPLEFT", menu, "TOPLEFT", PAD, -PAD)
     local y = PAD + m.title
     local tail = false
+    local col = 0
+    local half = (m.W - PAD * 2 - GAP) / 2
+    local wideN, wideI, wideW = 0, 0, 0
     for i = 1, #st.items do
         local it = st.items[i]
+        if it.kind ~= "check" and col == 1 then
+            y = y + m.row
+            col = 0
+        end
         if it.kind == "row" then
-            if (it.row.key ~= "world" or st.hasWorld) and (it.row.key ~= "throne" or st.hasThrone) then
+            if it.row.key ~= "world" or st.hasWorld then
                 PlaceRow(it.row, y)
                 y = y + m.row
             end
@@ -92,22 +99,44 @@ local function Place()
                 tail = true
             end
             local obj = it.obj
-            if it.kind == "wide" then y = y + GAP end
             obj:ClearAllPoints()
-            obj:SetPoint("TOPLEFT", menu, "TOPLEFT", PAD, -y)
             if it.kind == "wide" then
-                obj:SetWidth(m.W - PAD * 2)
+                if wideI == 0 then
+                    y = y + GAP
+                    wideN = 0
+                    for j = i, #st.items do
+                        if st.items[j].kind ~= "wide" then break end
+                        wideN = wideN + 1
+                    end
+                    wideW = (m.W - PAD * 2 - GAP * (wideN - 1)) / wideN
+                end
+                local x = PAD + wideI * (wideW + GAP)
+                obj:SetPoint("TOPLEFT", menu, "TOPLEFT", x, -y)
+                obj:SetWidth(wideW)
                 obj:SetHeight(m.btn)
-                Rect(it.name, PAD, y, m.W - PAD * 2, m.btn)
-                y = y + m.row
+                Rect(it.name, x, y, wideW, m.btn)
+                wideI = wideI + 1
+                if wideI == wideN then
+                    wideI = 0
+                    y = y + m.row
+                end
             else
+                local x = PAD + col * (half + GAP)
+                obj:ClearAllPoints()
+                obj:SetPoint("TOPLEFT", menu, "TOPLEFT", x, -y)
                 obj:SetWidth(m.check)
                 obj:SetHeight(m.check)
-                Rect(it.name, PAD, y, m.W - PAD * 2, m.check)
-                y = y + m.row
+                Rect(it.name, x, y, half, m.check)
+                if col == 1 then
+                    y = y + m.row
+                    col = 0
+                else
+                    col = 1
+                end
             end
         end
     end
+    if col == 1 then y = y + m.row end
     st.h = y + PAD - GAP
     st.hNow = st.h
     menu:SetHeight(st.h)
@@ -154,33 +183,25 @@ local function WorldRow()
         Place()
     end
 end
-local function ThroneRow()
-    local mode, has = ns.ReplayLive.ThroneMode()
-    has = has and ns.ReplayGeo.on
-    local row = st.rows.throne
-    if has then row.label:Show() else row.label:Hide() end
-    for i = 1, #row.btns do
-        if has then row.btns[i]:Show() else row.btns[i]:Hide() end
-    end
-    if has then Mark(row, mode) end
-    if st.hasThrone ~= has then
-        st.hasThrone = has
-        Place()
-    end
-end
 function View.Refresh()
     local api = st.api
     if not (api and st.menu) then return end
     Mark(st.rows.figs, ns.ReplayFigs.Kind())
     RoomRow(api.Room())
-    ThroneRow()
     Mark(st.rows.cam, ns.ReplayIsoCam.Preset())
     Mark(st.rows.arrows, ns.ReplayArrowsView.Mode())
     WorldRow()
     st.heal:SetChecked(api.Heal())
+    st.strong:SetChecked(api.Strong())
+    st.split:SetChecked(ns.ReplayFigs.SplitOn())
     st.follow:SetChecked(ns.ReplayFollow.On())
+    st.floorAll:SetChecked(ns.ReplayFloorView.On())
     Mark(st.rows.casts, ns.ReplayUnitsView.CastsAll() and "all" or "focus")
+    Mark(st.rows.castview, ns.ReplayUnitsView.CastRing() and "ring" or "bar")
+    if st.rows.foemod then Mark(st.rows.foemod, ns.ReplayFoesView.Mod()) end
     st.size:SetValue((ns.ReplayUnitsView.Size()))
+    local foes = st.rows.foes
+    for i = 1, foes and #foes.btns or 0 do foes.btns[i]:SetActive(ns.ReplayFoesView.Opt(foes.btns[i].key)) end
 end
 local function Pick(key, opt)
     local api = st.api
@@ -194,10 +215,14 @@ local function Pick(key, opt)
         ns.ReplayArrowsView.SetMode(opt.key)
     elseif key == "world" then
         ns.ReplayRealmView.SetMode(opt.key)
-    elseif key == "throne" then
-        ns.ReplayIso.SetThrone(opt.key)
     elseif key == "casts" then
         ns.ReplayUnitsView.SetCastsAll(opt.key == "all")
+    elseif key == "castview" then
+        ns.ReplayUnitsView.SetCastRing(opt.key == "ring")
+    elseif key == "foemod" then
+        ns.ReplayFoesView.SetMod(opt.key)
+    elseif key == "foes" then
+        ns.ReplayFoesView.SetOpt(opt.key, not ns.ReplayFoesView.Opt(opt.key))
     end
     View.Refresh()
 end
@@ -257,7 +282,7 @@ local function SizeSlider(menu)
 end
 function View.Build(ui, run, api)
     st.api = api
-    st.rects, st.items, st.hasWorld, st.hasThrone = {}, {}, false, false
+    st.rects, st.items, st.hasWorld = {}, {}, false
     local menu = CreateFrame("Frame", MENU, ui.frame)
     menu:SetWidth(W)
     menu:SetFrameStrata("FULLSCREEN_DIALOG")
@@ -272,14 +297,21 @@ function View.Build(ui, run, api)
     st.menu = menu
     Row(menu, "figs", "iso.view.figs", Opts("iso.figs.", "iso.tip.figs.", { "chip", "disc", "vol" }))
     Row(menu, "room", "iso.view.room", Opts("iso.geo.", "iso.tip.geo.", { "vol", "flat" }))
-    Row(menu, "throne", "iso.view.throne", Opts("iso.throne.", "iso.tip.throne.", { "pic", "faces" }))
     Row(menu, "cam", "iso.view.cam", Opts("iso.cam.", "iso.tip.cam.", ns.ReplayIsoCam.PRESET_KEYS))
     Row(menu, "arrows", "iso.view.arrows", Opts("iso.arrows.", "iso.tip.arrows.", { "all", "focus", "off" }))
     Row(menu, "casts", "iso.view.casts", Opts("iso.casts.", "iso.tip.casts.", { "all", "focus" }))
+    Row(menu, "castview", "iso.view.castview", Opts("iso.castview.", "iso.tip.castview.", { "bar", "ring" }))
     st.size = SizeSlider(menu)
     Row(menu, "world", "iso.view.world", Opts("iso.world.", "iso.tip.world.", { "mine", "both", "phys", "twi" }))
+    if ns.ReplayFoesView then
+        Row(menu, "foes", "iso.view.foes", Opts("iso.foes.", "iso.tip.foes.", { "bar", "hits", "flow" }))
+        Row(menu, "foemod", "iso.view.foemod", Opts("iso.foemod.", "iso.tip.foemod.", { "always", "alt", "ctrl", "shift" }))
+    end
+    st.strong = Check(menu, "iso.strong", function(on) api.SetStrong(on) end)
     st.heal = Check(menu, "iso.focusheal", function(on) api.SetHeal(on) end)
     st.follow = Check(menu, "iso.follow", function(on) ns.ReplayFollow.SetOn(on) end)
+    st.split = Check(menu, "iso.split", function(on) ns.ReplayFigs.SetSplit(on) end)
+    st.floorAll = Check(menu, "iso.floorall", function(on) ns.ReplayFloorView.SetOn(on) end)
     st.camdef = Wide(menu, "iso.camdefault", function() ns.ReplayIsoCam.DefaultView() end)
     if ns.ThreatView then st.threat = Wide(menu, "iso.threat", ns.ReplayFollow.Threat) end
     st.tour = Wide(menu, "iso.tour", ns.ReplayTour.Start)
@@ -309,7 +341,7 @@ function View.Hide()
     if st.menu then st.menu:Hide() end
 end
 function View.Probe()
-    return { rects = st.rects, w = m.W, h = st.hNow or st.h or 0, rows = st.rows, heal = st.heal,
+    return { rects = st.rects, w = m.W, h = st.hNow or st.h or 0, rows = st.rows, heal = st.heal, strong = st.strong, split = st.split,
              follow = st.follow, size = st.size, threat = st.threat, tour = st.tour, raid = st.raid, camdef = st.camdef,
              menu = st.menu }
 end

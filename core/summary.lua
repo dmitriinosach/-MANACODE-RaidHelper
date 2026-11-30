@@ -496,6 +496,7 @@ local function Build(fight)
             if dd and dd.subs[sub] then ns.DeathDeps.Feed(dd, ts, sub, srcKey, srcName, dstName, a1, sk, a4) end
             if stk and stk.subs[sub] then ns.StackEps.Feed(stk, ts, sub, srcName, dstName, a1, a2, a5, sk, a4) end
             if df and df.subs[sub] then ns.Defile.Feed(df, ts, sub, sk, srcGUID, dstGUID, dstName, a1, a4) end
+            if sub == "FW_THR" and srcBoss then ns.DeathGrade.Hold(gw, byName, ts, srcGUID, srcName, dstName) end
             if lm and ((srcKey and lm.npcs[srcKey]) or (dstKey and lm.npcs[dstKey])) then
                 ns.LichMech.Feed(lm, ts, sub, sk, srcKey, dstKey, srcGUID, srcName, dstGUID, dstName, a1, a4)
             end

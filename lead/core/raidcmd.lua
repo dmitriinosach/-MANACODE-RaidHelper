@@ -130,6 +130,21 @@ local function timerItem(t)
         run = function() ns.Timers.Run(t) end,
     }
 end
+local function autoItem(id)
+    return {
+        id = "auto:" .. id,
+        check = true,
+        label = ns.T("autoPull_" .. id),
+        title = ns.T("autoPullTitle_" .. id),
+        tip = function() return ns.T("autoPullTip_" .. id, unpack(ns.AutoPull.Secs(id))) end,
+        state = function()
+            local on = ns.AutoPull.Enabled(id)
+            if not ns.Timers.HasDBM() then return false, ns.T("tipNeedDbm"), on end
+            return true, nil, on
+        end,
+        run = function() ns.AutoPull.Toggle(id) end,
+    }
+end
 local function diffItem(n)
     return {
         id = "diff:" .. n,
@@ -205,6 +220,7 @@ function R.Rows()
     return {
         { id = "break", title = ns.T("timerKindBreak"), items = breaks },
         { id = "pull", title = ns.T("timerKindPull"), items = pulls },
+        { id = "autopull", title = ns.T("actAutoPullRow"), items = { autoItem("saurfang"), autoItem("lk") } },
         { id = "raid", title = ns.T("pultRaid"), items = {
             {
                 id = "ready",

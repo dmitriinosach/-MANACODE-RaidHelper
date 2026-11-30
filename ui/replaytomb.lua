@@ -222,19 +222,20 @@ function V.Hover(scene, fig, k, t)
             tip.fig, tip.tb, tip.lines = nil, nil, nil
             Kit.Tip.Hide()
         end
-        return
+        return false
     end
     local i = ns.ReplayTomb.Index(tb, t)
     local sec = floor(t - tb.from)
     local dead = tb.died ~= nil and t >= tb.died
     local rule = tb.rule ~= nil
     if tip.fig == fig and tip.tb == tb and tip.i == i and tip.sec == sec and tip.dead == dead and tip.rule == rule then
-        return
+        return true
     end
     tip.fig, tip.tb, tip.i, tip.sec, tip.dead = fig, tb, i, sec, dead
     tip.lines = V.Lines(scene, tb, t)
     tip.rule = tb.rule ~= nil
     Kit.Tip.ShowRight(fig, tip.lines)
+    return true
 end
 function V.Probe(fig)
     return { pct = fig and fig.tbOn and fig.tbTxt or nil, barW = fig and fig.tbOn and fig.tbBarW or nil,

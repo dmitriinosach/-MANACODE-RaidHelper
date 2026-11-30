@@ -3,8 +3,8 @@
 ## Notes: Raid review from the combat log.
 ## Notes-ruRU: Разбор рейда по боевому логу
 ## Author: Manacode
-## Version: 1.16.0
-## X-Date: 2026-11-26
+## Version: 1.17.0
+## X-Date: 2026-11-30
 ## X-RecFormat: 2
 ## SavedVariables: ManaCodeRaidHelperDB, ManaCodeRaidLeadDB
 ## SavedVariablesPerCharacter: ManaCodeRaidHelperChar
@@ -204,6 +204,7 @@ core\raidcost.lua
 core\ahscan.lua
 core\roompacks.lua
 core\replay.lua
+core\replayfloor.lua
 core\replayplatform.lua
 core\replayfeed.lua
 core\replayrare.lua
@@ -220,6 +221,7 @@ core\replaycue.lua
 core\replaytomb.lua
 core\replayraid.lua
 core\replaymode.lua
+core\replayfoes.lua
 core\replayunits.lua
 core\replayarrows.lua
 core\replaylayers.lua
@@ -238,13 +240,15 @@ core\cpumeter.lua
 core\lagfind.lua
 core\cpulive.lua
 core\lockouts.lua
-ui\kit\themes.lua
-ui\kit\theme.lua
-ui\kit\font.lua
-ui\kit\anim.lua
-ui\kit\window.lua
-ui\kit\tip.lua
-ui\kit\button.lua
+libs\manacode\kit\themes.lua
+libs\manacode\kit\theme.lua
+libs\manacode\kit\font.lua
+libs\manacode\kit\anim.lua
+libs\manacode\kit\window.lua
+libs\manacode\kit\tip.lua
+libs\manacode\kit\button.lua
+libs\manacode\kit\round.lua
+libs\manacode\kit\hand.lua
 ui\kit\segments.lua
 ui\kit\select.lua
 ui\kit\edit.lua
@@ -334,8 +338,10 @@ ui\replaycue.lua
 ui\replaytomb.lua
 ui\replaywho.lua
 ui\replayunits.lua
+ui\replaythreat.lua
 ui\replayraidcfg.lua
 ui\replayraid.lua
+ui\replayfoes.lua
 ui\replaymode.lua
 ui\replayarrows.lua
 ui\replaysoul.lua
@@ -349,11 +355,15 @@ ui\replaynopatch.lua
 ui\replayview.lua
 ui\replaylive.lua
 ui\replaygeo.lua
+ui\replayfloor.lua
 ui\replaysky.lua
 ui\replayisocam.lua
 ui\replayisofigs.lua
 ui\replayisobuild.lua
 ui\replayiso.lua
+ui\replaystage.lua
+ui\replayext.lua
+ui\shellext.lua
 ui\replaybars.lua
 ui\deathpreview.lua
 ui\settingsitems.lua
@@ -395,6 +405,7 @@ lead\core\tplshare.lua
 lead\core\keeper.lua
 lead\core\marks.lua
 lead\core\raidcmd.lua
+lead\core\autopull.lua
 lead\core\bober.lua
 lead\core\buffs.lua
 lead\core\readybuffs.lua

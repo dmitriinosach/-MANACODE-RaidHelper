@@ -28,6 +28,9 @@ local DMG = { SWING_DAMAGE = true, SPELL_DAMAGE = true, SPELL_PERIODIC_DAMAGE = 
 local DIRECT = { SWING_DAMAGE = true, SPELL_DAMAGE = true }
 local BUFFS = { [2825] = true, [32182] = true, [10060] = true, [57933] = true, [49016] = true }
 local ONLY = { ov = "g", gv = "r" }
+local SP_OOZE = 3
+local SP_ROW = 5
+local AOE_GAP = 0.05
 local PINNED = { gt = true, rt = true }
 local OozeFair = {}
 ns.OozeFair = OozeFair
@@ -35,12 +38,12 @@ function OozeFair.Begin(s, fight, b)
     if not (b.def.green and b.def.red) then return nil end
     local kinds = { [ns.NpcKeyOf(b.def.green)] = "g", [ns.NpcKeyOf(b.def.red)] = "r" }
     return { s = s, fight = fight, b = b, from = fight.from, to = fight.to, kinds = kinds,
-             oz = {}, order = {}, dmg = {}, tgt = {}, casts = {}, buf = {}, dead = {}, gone = {} }
+             oz = {}, order = {}, dmg = {}, tgt = {}, casts = {}, buf = {}, dead = {}, gone = {}, ev = {} }
 end
 local function Ooze(st, guid, k, ts)
     local o = st.oz[guid]
     if not o then
-        o = { guid = guid, k = k, a = ts, z = st.to, by = {}, hits = {}, spot = {}, taken = {} }
+        o = { guid = guid, k = k, a = ts, z = st.to, by = {}, hits = {}, spot = {}, taken = {}, first = {} }
         st.oz[guid] = o
         st.order[#st.order + 1] = guid
     end
@@ -100,9 +103,19 @@ function OozeFair.Feed(st, ts, sub, srcGUID, srcName, srcFlags, dstGUID, dstName
         end
         local key = dk and dstGUID or dstName or "?"
         at[key] = (at[key] or 0) + amount
+        local ev = st.ev[who]
+        if not ev then
+            ev = { n = 0, t = {}, id = {}, o = {}, v = {}, p = {}, g = {}, ts = {} }
+            st.ev[who] = ev
+        end
+        local n = ev.n + 1
+        ev.n, ev.t[n], ev.o[n], ev.v[n] = n, sec, dk and dstGUID or false, amount
+        ev.id[n] = sub == "SWING_DAMAGE" and 0 or (tonumber(a1) or 0)
+        ev.p[n], ev.g[n], ev.ts[n] = sub == "SPELL_PERIODIC_DAMAGE", key, ts
         if dk then
             local o = Ooze(st, dstGUID, dk, ts)
             o.by[who] = (o.by[who] or 0) + amount
+            if not o.first[who] then o.first[who] = ts end
             if DIRECT[sub] and srcName == who then
                 local set = o.hits[sec]
                 if not set then
@@ -446,6 +459,105 @@ local function Tape(b, name, dur)
     tsort(tg, BySpan)
     return var[1] and var or nil, tg[1] and tg or nil
 end
+local function SpellOf(by, id)
+    local x = by[id]
+    if not x then
+        x = { id = id, bn = 0, bv = 0, on = 0, ov = 0 }
+        by[id] = x
+    end
+    return x
+end
+local function TopSpells(by, top)
+    local list = {}
+    for _, x in pairs(by) do
+        x.bv, x.ov = floor(x.bv + 0.5), floor(x.ov + 0.5)
+        list[#list + 1] = x
+    end
+    tsort(list, function(x, y)
+        local a, b = x.bv + x.ov, y.bv + y.ov
+        if a ~= b then return a > b end
+        return x.id < y.id
+    end)
+    for i = #list, top + 1, -1 do list[i] = nil end
+    return list[1] and list or nil
+end
+local function Spells(st, name, oz)
+    local ev, from = st.ev[name], st.from
+    local per, out = {}, {}
+    if not ev then return nil, nil, out end
+    local alive = {}
+    for j = 1, #oz do
+        per[j] = {}
+        for t = floor(oz[j].a - from), floor(oz[j].z - from) - 1 do
+            local list = alive[t]
+            if not list then
+                list = {}
+                alive[t] = list
+            end
+            list[#list + 1] = j
+        end
+    end
+    local row, total, on = {}, 0, 0
+    local aoe, lastT, lastG = {}, {}, {}
+    for i = 1, ev.n do
+        local id = ev.id[i]
+        if id ~= 0 and not ev.p[i] then
+            if lastT[id] and ev.ts[i] - lastT[id] <= AOE_GAP and lastG[id] ~= ev.g[i] then aoe[id] = true end
+            lastT[id], lastG[id] = ev.ts[i], ev.g[i]
+        end
+    end
+    local gone = st.gone[name] or NONE
+    local hit, dir, mix = {}, {}, { dO = 0, dB = 0, pO = 0, pB = 0, cO = 0, cB = 0 }
+    for i = 1, ev.n do
+        local list = alive[ev.t[i]]
+        if list and not gone[ev.t[i]] then
+            local kind = ev.p[i] and "p" or aoe[ev.id[i]] and "c" or "d"
+            local side = ev.o[i] and "O" or "B"
+            mix[kind .. side] = mix[kind .. side] + ev.v[i]
+            if ev.o[i] then
+                hit[ev.t[i]] = true
+                if not ev.p[i] then dir[ev.t[i]] = true end
+            end
+        end
+    end
+    local ls, hs, ds = 0, 0, 0
+    for t in pairs(alive) do
+        if not gone[t] then
+            ls = ls + 1
+            if hit[t] then hs = hs + 1 end
+            if dir[t] then ds = ds + 1 end
+        end
+    end
+    for k, v in pairs(mix) do mix[k] = floor(v + 0.5) end
+    st.secs = st.secs or {}
+    st.secs[name] = { ls = ls, hs = hs, ds = ds, mix = mix }
+    for i = 1, ev.n do
+        local list = alive[ev.t[i]]
+        if list then
+            local key, id, v = ev.o[i], ev.id[i], ev.v[i]
+            total = total + v
+            local x = SpellOf(row, id)
+            if key then
+                on = on + v
+                x.on, x.ov = x.on + 1, x.ov + v
+            else
+                x.bn, x.bv = x.bn + 1, x.bv + v
+            end
+            for k = 1, #list do
+                local j = list[k]
+                if key == oz[j].guid then
+                    local y = SpellOf(per[j], id)
+                    y.on, y.ov = y.on + 1, y.ov + v
+                elseif not key then
+                    local y = SpellOf(per[j], id)
+                    y.bn, y.bv = y.bn + 1, y.bv + v
+                end
+            end
+        end
+    end
+    for j = 1, #oz do out[j] = TopSpells(per[j], SP_OOZE) end
+    return TopSpells(row, SP_ROW), total > 0 and floor(on * 100 / total + 0.5) or nil, out
+end
 function OozeFair.Finish(st, s)
     local from, b = st.from, st.b
     local oz = {}
@@ -494,9 +606,16 @@ function OozeFair.Finish(st, s)
             end
         end
         local floorRate = Single(tgt, 0, fin - 1, gone)
+        local per
+        e.row.sp, e.row.sh, per = Spells(st, name, oz)
+        local sc = st.secs and st.secs[name]
+        if sc and sc.ls > 0 then e.row.ls, e.row.hs, e.row.ds, e.row.mix = sc.ls, sc.hs, sc.ds, sc.mix end
         for j = 1, #oz do
             local c, o = e.row.c[j], oz[j]
             c.can, c.sec = 0, secs[j] or 0
+            local first = o.first[name]
+            c.sw = first and floor(first - o.a + 0.5) or nil
+            c.sp = per[j]
             local a0 = floor(o.a - from)
             c.cut = Cuts(c, floor(o.z - from) - a0 - 1, busy[j] or 0)
             if c.sec > 0 then
@@ -525,6 +644,20 @@ function OozeFair.Finish(st, s)
         end
         e.row.var, e.row.tg = Tape(b, e.p.name, floor(st.to - from + 0.5))
         by[e.p.name] = e.row
+    end
+    for i = 1, #list do
+        local e, peers = list[i], {}
+        for k = 1, #list do
+            local q = list[k]
+            if k ~= i and q.m == e.m and q.row.sh then peers[#peers + 1] = q.row.sh end
+        end
+        if #peers > 0 then e.row.med, e.row.mn = floor(Median(peers) + 0.5), #peers end
+        local hp = {}
+        for k = 1, #list do
+            local q = list[k]
+            if k ~= i and q.m == e.m and q.row.ls then hp[#hp + 1] = q.row.hs * 100 / q.row.ls end
+        end
+        if #hp > 0 then e.row.hm = floor(Median(hp) + 0.5) end
     end
     b.fair = { oz = out, by = by }
 end

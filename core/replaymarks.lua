@@ -3,6 +3,7 @@ local max = math.max
 local min = math.min
 local abs = math.abs
 local tsort = table.sort
+local format = string.format
 local WHO_MAX = 10
 local ATTACH = 20
 local MASS = 5
@@ -311,6 +312,54 @@ function MK.Lanes(L, laneOf)
     end
     for lane = 1, #lists do tsort(lists[lane], ByTime) end
     return lists
+end
+local function ActiveOf(L)
+    local T, G = L and L.actT or {}, L and L.actG or {}
+    local function At(ts)
+        local lo, hi = 1, #T
+        if hi == 0 or ts < T[1] then return nil end
+        while lo < hi do
+            local mid = math.floor((lo + hi + 1) / 2)
+            if T[mid] <= ts then lo = mid else hi = mid - 1 end
+        end
+        return G[lo]
+    end
+    return At
+end
+local function FocusCast(out, ts, pull, id, tn, tg, At)
+    local act = tg and At(ts)
+    local idle = act and act ~= tg
+    local mk = { t = ts - pull, kind = "event", key = (idle and "y" or "c") .. (ns.SpellKey(id) or id), id = id, n = 1,
+                 who = {}, lane = 4 }
+    if idle then
+        mk.rim, mk.text = "badge.yellow", format(ns.T("rep.fc.idle"), tn)
+    elseif tn then
+        mk.who[1] = tn
+    end
+    out[#out + 1] = mk
+end
+function MK.Focus(scene, name)
+    local out = {}
+    local U, pull = scene.units, scene.pull
+    if not U then return out end
+    local At = ActiveOf(scene.layers)
+    local cs = U.casts and U.casts[name]
+    for i = 1, cs and #cs.R or 0 do
+        local rec = cs.R[i]
+        if rec.id then FocusCast(out, rec.from, pull, rec.id, rec.tn, rec.tg, At) end
+    end
+    local ins = U.inst and U.inst[name]
+    for i = 1, ins and #ins.T or 0 do
+        FocusCast(out, ins.T[i], pull, ins.R[i], ins.N and ins.N[i], ins.G and ins.G[i], At)
+    end
+    local h = U.hits and U.hits[name]
+    for i = 1, h and #h.T or 0 do
+        local id, amount = h.R[i], h.A[i]
+        out[#out + 1] = { t = h.T[i] - pull, kind = "event", key = "h" .. (ns.SpellKey(id) or id), id = id, n = 1, who = {},
+                          lane = 4, rim = "badge.red", text = amount > 0 and ns.Short(amount) or ns.T("rep.fc.miss") }
+    end
+    tsort(out, ByTime)
+    return out
 end
 local function ByX(a, b)
     if a.x0 ~= b.x0 then return a.x0 < b.x0 end

@@ -12,5 +12,6 @@ ns.threatData = {
     tankHold = 15,
     tankTaunts = 2,
     hitKeep = 5,
+    bridge = 5,
     scale = 130,
 }

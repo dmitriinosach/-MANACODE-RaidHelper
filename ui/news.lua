@@ -11,6 +11,24 @@ local format = string.format
 local ART = "Interface\\AddOns\\" .. ADDON .. "\\art\\panel\\"
 local View = {}
 ns.NewsView = View
+local function MenuSpot(pick)
+    return { can = function() return ns.ReplayViewMenu ~= nil and ns.ReplayViewMenu.Probe().menu ~= nil end,
+             open = function()
+                 local V = ns.ReplayViewMenu
+                 if not V.Probe().menu:IsShown() then V.Toggle() end
+             end,
+             close = function() ns.ReplayViewMenu.Hide() end,
+             find = function() return pick(ns.ReplayViewMenu.Probe()) end }
+end
+local function MenuRow(key)
+    return MenuSpot(function(p)
+        local row = p.rows[key]
+        if not row then return nil end
+        local list = { row.label }
+        for i = 1, #row.btns do list[#list + 1] = row.btns[i] end
+        return list
+    end)
+end
 local function Shown(list)
     local out = {}
     for _, f in pairs(list or {}) do
@@ -51,6 +69,14 @@ local SPOTS = {
                           for i = 1, #row.btns do list[#list + 1] = row.btns[i] end
                           return list
                       end },
+    ["iso.row.castview"] = MenuRow("castview"),
+    ["iso.row.foemod"] = MenuRow("foemod"),
+    ["iso.chk.view"] = MenuSpot(function(p) return { p.strong, p.split } end),
+    ["iso.foes"] = { find = function()
+        local V = ns.ReplayFoesView
+        local strip = V and V.Probe().strip
+        return strip and strip:IsShown() and strip or nil
+    end },
     ["iso.raid"] = { find = function()
         local V = ns.ReplayRaidView
         local p = V and V.Probe and V.Probe()
@@ -59,6 +85,10 @@ local SPOTS = {
             if f and f:IsShown() then return f end
         end
         return nil
+    end },
+    ["iso.ext"] = { find = function()
+        local E = ns.ReplayExt
+        return E and Shown(E.Buttons()) or nil
     end },
     ["iso.mode"] = { find = function()
         local V = ns.ReplayModeView
@@ -96,6 +126,9 @@ local function Ready(spot)
     if spot.page or spot.open then return true end
     return #View.Find(spot) > 0
 end
+local function Has(e)
+    return not e.addon or (IsAddOnLoaded and IsAddOnLoaded(e.addon) and true or false)
+end
 local function Row(row)
     local icon = row.tex
     if row.spell then
@@ -111,7 +144,9 @@ function View.Steps(where, head)
     local list = {}
     if head then
         local rows = {}
-        for i = 1, #D.rows do rows[i] = Row(D.rows[i]) end
+        for i = 1, #D.rows do
+            if Has(D.rows[i]) then rows[#rows + 1] = Row(D.rows[i]) end
+        end
         list[1] = { key = "news", title = ns.T("news.title"), text = format(ns.T("news.text"), ns.Version.Mine() or "?"),
                     rows = rows, cols = HEAD_COLS, width = HEAD_W }
     end
@@ -119,7 +154,7 @@ function View.Steps(where, head)
     for i = 1, #D.steps do
         local s = D.steps[i]
         local spot = SPOTS[s.spot]
-        if s.where == where and spot and Ready(spot) then
+        if s.where == where and spot and Has(s) and Ready(spot) then
             local page = spot.page or (spot.cat and "settings") or (spot.here and here) or nil
             list[#list + 1] = { key = s.spot, title = ns.T(s.title), text = ns.T(s.text),
                                 action = (page or spot.open) and function() Prepare(spot, page) end or nil,

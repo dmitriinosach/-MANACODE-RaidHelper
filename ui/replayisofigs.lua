@@ -17,6 +17,7 @@ local DOT = 3
 local START_TILT = ns.ReplayIsoCam.START_TILT
 local HUGE = 1e9
 local STALE_ALPHA = 0.35
+local BOSS_STALE_ALPHA = 0.75
 local ADD_K = 0.85
 local COL_PAD = 10
 local DEATH_TC = { 0, 0, 0, 1, 1, 0, 1, 1 }
@@ -32,6 +33,7 @@ local Shield = ns.ReplayShield
 local Geo = ns.ReplayGeo
 local Realm = ns.ReplayRealmView
 local Soul = ns.ReplaySoulView
+local FloorView = ns.ReplayFloorView
 local ui
 local run
 local cam
@@ -67,7 +69,7 @@ local function ConfigFigure(fig, tr, scene)
         LayersView.Clear(fig)
         fig.name = format(ns.T("iso.boss"), scene.bossName or ns.EncName(scene.fight.boss))
         fig.cr, fig.cg, fig.cb = Kit.Color("sem.lane.boss")
-        fig.face = ns.encFaces and ns.encFaces[scene.fight.boss] or nil
+        fig.face = Figs.Face(scene.fight.boss)
         Figs.Config(fig, nil, "boss")
     end
 end
@@ -90,7 +92,8 @@ end
 local function DrawFigure(fig, s, sx, sy, scale, flat, elapsed, k)
     scale = scale * Figs.Grow(fig, elapsed)
     Figs.Sprite(fig, s, scale, flat, elapsed)
-    fig.baseA = ((s.stale or s.ghost) and STALE_ALPHA or 1) * (run.focusA[k] or 1)
+    local stale = (s.stale or s.ghost) and (fig.isBoss and BOSS_STALE_ALPHA or STALE_ALPHA) or 1
+    fig.baseA = stale * (run.focusA[k] or 1)
     fig:SetPoint("CENTER", ui.view, "CENTER", sx, -sy)
     fig.sx, fig.sy, fig.scale = sx, sy, scale
     if not fig.shown then
@@ -107,15 +110,23 @@ local function HideFigure(fig)
     end
 end
 local function OverLevel(count, base, stride, pad, d, l, t, r, b)
-    local rank, hit = 0, false
+    local rank = 0
     for i = 1, count do
         local v = order[i]
         if depth[v] >= d then break end
-        rank = i
         local fig = all[v]
-        if fig.shown and fig.sx > l - pad and fig.sx < r + pad and fig.sy > t and fig.sy < b + pad then hit = true end
+        if fig.shown and fig.sx > l - pad and fig.sx < r + pad and fig.sy > t and fig.sy < b + pad then
+            rank = max(rank, fig.rank or i)
+        end
     end
-    return hit and base + rank * stride + 1 or nil
+    return rank > 0 and base + rank * stride + 1 or nil
+end
+local function Tier(fig)
+    if run.focus and fig.name == run.focus then return 4 end
+    if fig.sDead then return 1 end
+    if fig.isBoss or fig.isAdd or fig.role == "tank" then return 3 end
+    if fig.role == "heal" then return 2 end
+    return 1
 end
 local function SortFigures(count)
     for i = 2, count do
@@ -131,16 +142,24 @@ local function SortFigures(count)
     local base = run.levelBase
     local stride = (base + (count + 1) * 2 + 1 < ui.top:GetFrameLevel()) and 2 or 1
     local focusLevel
-    for r = 1, count do
-        local fig = all[order[r]]
-        local focused = run.focus and fig.name == run.focus
-        local rank = focused and count + 1 or r
-        local level = base + rank * stride
-        if focused then focusLevel = level end
-        fig.rank = rank
-        if fig.level ~= level then
-            fig.level = level
-            fig:SetFrameLevel(level)
+    for i = 1, count do
+        local fig = all[order[i]]
+        fig.tier = Tier(fig)
+    end
+    local rank = 0
+    for tier = 1, 4 do
+        for i = 1, count do
+            local fig = all[order[i]]
+            if fig.tier == tier then
+                rank = rank + 1
+                local level = base + rank * stride
+                if tier == 4 then focusLevel = level end
+                fig.rank = rank
+                if fig.level ~= level then
+                    fig.level = level
+                    fig:SetFrameLevel(level)
+                end
+            end
         end
     end
     if focusLevel and ui.focusLevel ~= focusLevel then
@@ -149,10 +168,8 @@ local function SortFigures(count)
     end
     local Live = ns.ReplayLive
     if not Live then return end
-    local d, l, t, r, b = Live.Throne()
-    if d then Live.ThroneOver(OverLevel(count, base, stride, 0, d, l, t, r, b)) end
     for c = 1, Live.Cols() do
-        d, l, t, r, b = Live.Col(c)
+        local d, l, t, r, b = Live.Col(c)
         Live.ColOver(c, d and OverLevel(count, base, stride, COL_PAD, d, l, t, r, b))
     end
 end
@@ -256,8 +273,10 @@ local function PlaceFloor()
         for k = 1, run.stripUsed do strips[k]:Hide() end
         run.stripUsed = 0
         for i = 1, #dots do dots[i]:Hide() end
+        FloorView.Place(cam, scene.room, false)
         return
     end
+    FloorView.Place(cam, scene.room, true)
     local used = 0
     if scene.room and run.hasTex then
         used = Replay.Strips(cam, scene.room, stripData)
@@ -287,26 +306,39 @@ local function PlaceFloor()
     end
     for i = shown + 1, #dots do dots[i]:Hide() end
 end
+local function FigShowsDeath(byK, d)
+    local k = byK and byK[d.name]
+    local fig, s = k and figs[k], k and run.scene.states[k]
+    return fig and fig.shown and s and s.dead or false
+end
 local function PlaceDeaths()
-    local list = run.scene.deaths
+    local scene = run.scene
+    local list = scene.deaths
+    local byK = Replay.ByK(scene)
     local t = run.t
-    local started, gone = 0, 0
+    local started, gone, covered = 0, 0, 0
     while started < #list and list[started + 1].t <= t do
         started = started + 1
-        local to = list[started].to
-        if to and to <= t then gone = gone + 1 end
+        local d = list[started]
+        if d.to and d.to <= t then
+            gone = gone + 1
+        elseif FigShowsDeath(byK, d) then
+            covered = covered + 1
+        end
     end
-    local key = started * 4096 + gone
+    local key = (started * 128 + gone) * 128 + covered
     if key == run.deathShown and not run.marksDirty then return end
     run.deathShown = key
     local hw, hh = cam.w / 2, cam.h / 2
     local used = 0
     for i = 1, started do
         local d = list[i]
-        if used < DEATH_POOL and not (d.to and d.to <= t) then
+        if used < DEATH_POOL and not (d.to and d.to <= t) and not FigShowsDeath(byK, d) then
             used = used + 1
             local tex = deathTex[used]
-            local sx, sy, k = Replay.Project(cam, d.x, d.y)
+            local x, y, lift = Geo.Where(cam, scene, d.x, d.y)
+            local sx, sy, k = Replay.Project(cam, x, y)
+            sy = sy - lift
             local half = Clamp(12 * run.figScale * k, 8, 40) / 2
             if k > 0 and Kit.Crop(tex, ui.view, hw, hh, sx - half, sy - half, sx + half, sy + half, DEATH_TC) then
                 tex.mark = d
@@ -329,6 +361,7 @@ local function UseFloor(room)
     for k = 1, run.stripUsed do strips[k]:Hide() end
     run.stripUsed = 0
     Geo.Use(room)
+    FloorView.Use(run.scene)
     if not room then
         ui.hint:SetText(ns.T("iso.notex"))
         ui.hint:Show()
@@ -358,11 +391,15 @@ local function BuildPools()
     LayersView.Build(view, ui.marks, ui.focusLayer)
     Realm.Build(view, ui.marks)
     ns.ReplaySwarmView.Build(view, ui.marks)
-    ns.ReplayOozeView.Build(view, ui.marks)
+    local over = CreateFrame("Frame", nil, view)
+    over:SetAllPoints(view)
+    over:SetFrameLevel(min(116, run.levelBase + 2 * 42 + 1))
+    ui.over = over
+    ns.ReplayOozeView.Build(view, ui.marks, over)
     ns.ReplayClassView.Build(view, ui.marks)
     ns.ReplaySpreadView.Build(view, ui.marks)
     ns.ReplayCueView.Build(view, ui.marks)
-    ns.ReplayArrowsView.Build(view, ui.marks)
+    ns.ReplayArrowsView.Build(view, ui.marks, over)
     Soul.Build(view, ui.top)
     for i = 1, DEATH_POOL do
         local tex = ui.marks:CreateTexture(nil, "ARTWORK")
@@ -374,6 +411,7 @@ local function BuildPools()
 end
 function IsoFigs.Bind(s)
     ui, run, cam = s.ui, s.run, s.cam
+    FloorView.Bind(run)
 end
 IsoFigs.figs = figs
 IsoFigs.afigs = afigs

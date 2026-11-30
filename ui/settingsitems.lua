@@ -433,6 +433,8 @@ S.Section("svc", "tools", {
           tip = "set.svc.merge.tip", run = function() ns.Slash.Merge() end },
         { kind = "button", key = "diag", text = "set.svc.diag",
           tip = "set.svc.diag.tip", run = function() ns.Slash.Diag() end },
+        { kind = "button", key = "dev", text = "set.svc.dev", tip = "set.svc.dev.tip",
+          shown = function() return ns.DevTool ~= nil end, run = function() ns.DevTool.Show() end },
         { kind = "button", key = "prof", text = "set.svc.prof",
           tip = "set.svc.prof.tip", run = function() ns.Slash.Prof() end },
         { kind = "button", key = "cpu", text = CpuText, tip = "set.svc.cpu.tip", tick = true,
@@ -446,6 +448,19 @@ S.Section("svc", "tools", {
           shown = function() return ns.RecLock() == "test" end,
           run = function()
               if ns.LeaveTest() then S.Refresh() end
+          end },
+    },
+})
+S.Section("svc", "pets", {
+    label = "set.svc.pets",
+    order = 30,
+    items = {
+        { kind = "text", key = "log", tick = true, token = "text.secondary",
+          text = function() return ns.RecPull and ns.RecPull.LogText() or "" end },
+        { kind = "button", key = "clear", text = "set.svc.pets.clear", quiet = true,
+          run = function()
+              ns.RecPull.ClearLog()
+              S.Refresh()
           end },
     },
 })

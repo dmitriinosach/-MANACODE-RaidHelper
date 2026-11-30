@@ -261,6 +261,8 @@ local function OozeTip(b, who, eps, class)
     end
     if #eps > 0 then Put(out, "sep") end
     for i = 1, #OOZE_SLOTS do Periods(out, eps, OOZE_SLOTS[i]) end
+    local fair = b.fair and b.fair.by[who]
+    if fair and ns.BadgeTips and ns.BadgeTips.OozeWhy then ns.BadgeTips.OozeWhy(out, fair, b.fair.oz) end
     return out
 end
 local function Heads(b, slots, fallback)

@@ -110,6 +110,8 @@ local focusName
 local fxRow = { tex = {}, more = nil, owner = nil, key = nil }
 local pactK, pactFrom = {}, {}
 local aggro, aggroHead, aggroRing
+local BODY_AGGRO = 2
+local bodyAggro, bodyHead = {}, {}
 local thrRings = {}
 local stats = { aggro = 0, thr = 0, badges = 0, pools = 0, aims = 0, cones = 0, blasts = 0, adds = 0, counts = 0, countTop = nil, chases = 0,
                 chaseLines = 0, waves = 0, edge = 0, waveR = 0, collects = 0, addRings = 0, fx = 0, vortex = 0,
@@ -249,6 +251,10 @@ function V.Build(v, m, focusLayer)
     aggro = Tex(marks, Q.LINE, "BORDER", "sem.rep.aggro")
     aggroHead = Tex(marks, Q.CONE, "BORDER", "sem.rep.aggro")
     aggroRing = Tex(marks, Q.RING, "BORDER", "sem.rep.aggro")
+    for i = 1, BODY_AGGRO do
+        bodyAggro[i] = Tex(marks, Q.LINE, "BORDER", "sem.rep.aggro")
+        bodyHead[i] = Tex(marks, Q.CONE, "BORDER", "sem.rep.aggro")
+    end
     for i = 1, Q.THR_DRAW do thrRings[i] = Tex(marks, Q.RING, "BORDER") end
     for i = 1, Q.CONE_DRAW do cones[i] = Tex(marks, Q.CONE, "ARTWORK", "sem.rep.cone") end
     for i = 1, Q.BLAST_DRAW do blasts[i] = Tex(marks, Q.RIM, "ARTWORK", "sem.rep.blast") end
@@ -440,6 +446,10 @@ function V.Use(scene)
     aggro:Hide()
     aggroHead:Hide()
     aggroRing:Hide()
+    for i = 1, #bodyAggro do
+        bodyAggro[i]:Hide()
+        bodyHead[i]:Hide()
+    end
     for i = 1, #thrRings do thrRings[i]:Hide() end
     for i = 1, #hits do hits[i]:Hide() end
     for i = 1, #counts do counts[i]:Hide() end
@@ -702,7 +712,7 @@ function V.Adds(scene, t, out)
             if x >= 0 then
                 n = n + 1
                 out.x[n], out.y[n], out.icon[n], out.chase[n] = x, y, a.icon, chase
-                out.hp[n] = a.boss and Layers.BossHp(scene, t, a.realm) or Layers.AddHp(a, t)
+                out.hp[n] = a.boss and not a.own and Layers.BossHp(scene, t, a.realm) or Layers.AddHp(a, t)
                 out.debuff[n] = Layers.AddDebuff(a, t) or false
                 if out.cc1 then
                     local cnt = Layers.AddCc(a, t, ccTop)
@@ -717,6 +727,7 @@ function V.Adds(scene, t, out)
                     out.boss[n] = a.boss and a.name or false
                     out.ghost[n], out.dusk[n] = false, false
                     if RV then out.ghost[n], out.dusk[n] = RV.AddLook(a) end
+                    if a.own and Layers.Idle(scene.layers, a.guid, t) then out.ghost[n] = true end
                 end
             end
         end
@@ -1061,7 +1072,8 @@ local function RingUnder(tex, fig, grow)
     local rw = (fig.w or 0) * Q.AGGRO_RING * (grow or 1)
     return rw >= 2 and PutEllipse(tex, fig.sx, fig.sy, rw, max(1, rw * (fig.flat or 1)))
 end
-local function ThreatRow(scene, t)
+local function ThreatRow(scene, t, guid)
+    guid = guid or (scene.layers and scene.layers.mainGuid)
     local m = scene.thr
     if not ns.Threat then return nil end
     if m == nil then
@@ -1072,12 +1084,63 @@ local function ThreatRow(scene, t)
     if not m then return nil end
     for i = 1, #m.mobs do
         local mob = m.mobs[i]
-        if mob.boss then
+        if mob.boss and (not guid or mob.guid == guid) then
             local r = ns.Threat.RowAt(mob, t)
             if r then return r end
         end
     end
     return nil
+end
+V.ThreatRow = ThreatRow
+local function AggroLine(line, head, bf, fig, aw, ahw)
+    local dx, dy = fig.sx - bf.sx, fig.sy - bf.sy
+    local d = sqrt(dx * dx + dy * dy)
+    if d > Q.AGGRO_GAP * 2 + Q.AGGRO_HL then
+        local ux, uy = dx / d, dy / d
+        local ox, oy = -uy * Q.AGGRO_SIDE, ux * Q.AGGRO_SIDE
+        local tx, ty = fig.sx - ux * Q.AGGRO_GAP + ox, fig.sy - uy * Q.AGGRO_GAP + oy
+        local hx, hy = tx - ux * Q.AGGRO_HL, ty - uy * Q.AGGRO_HL
+        local sx, sy = bf.sx + ux * Q.AGGRO_GAP + ox, bf.sy + uy * Q.AGGRO_GAP + oy
+        local nx, ny = -uy * aw, ux * aw
+        local wx, wy = -uy * ahw, ux * ahw
+        return PutAffine(line, sx - nx / 2, sy - ny / 2, hx - sx, hy - sy, nx, ny)
+            and PutAffine(head, tx - wx / 2, ty - wy / 2, hx - tx, hy - ty, wx, wy)
+    elseif d >= 2 then
+        local nx, ny = -dy / d * aw, dx / d * aw
+        head:Hide()
+        return PutAffine(line, bf.sx - nx / 2, bf.sy - ny / 2, dx, dy, nx, ny)
+    end
+    return false
+end
+local function BodyHolder(tr, t)
+    local T, H = tr.t, tr.hk
+    local n = tr.n or (T and #T) or 0
+    if not H or n == 0 or T[1] > t then return 0 end
+    local lo, hi = 1, n
+    while lo < hi do
+        local mid = floor((lo + hi + 1) / 2)
+        if T[mid] <= t then lo = mid else hi = mid - 1 end
+    end
+    return H[lo] or 0
+end
+local function PlaceBodyAggro(scene, t, figs, aw, ahw)
+    local bodies = scene.layers and scene.layers.bodies
+    local afigs = bodies and ns.ReplayIsoFigs and ns.ReplayIsoFigs.afigs
+    local n = 0
+    for j = 1, afigs and #afigs or 0 do
+        local af = afigs[j]
+        local a = af.shown and af.ccAdd
+        if a and a.own and n < BODY_AGGRO then
+            local hk = BodyHolder(a, t)
+            local fig = hk > 0 and figs[hk]
+            if fig and fig.shown and AggroLine(bodyAggro[n + 1], bodyHead[n + 1], af, fig, aw, ahw) then n = n + 1 end
+        end
+    end
+    for i = n + 1, BODY_AGGRO do
+        bodyAggro[i]:Hide()
+        bodyHead[i]:Hide()
+    end
+    stats.bodyAggro = n
 end
 local function PlaceAggro(scene, t, figs)
     local b = scene.bossState
@@ -1095,26 +1158,8 @@ local function PlaceAggro(scene, t, figs)
     local grow = 1
     if mode.swap > 0 and t - swapAt.t < mode.swap then grow = 1 + 0.8 * (1 - (t - swapAt.t) / mode.swap) end
     stats.swap = grow > 1 and 1 or 0
-    local drawn = false
-    if fig and fig.shown and bf and bf.shown then
-        local dx, dy = fig.sx - bf.sx, fig.sy - bf.sy
-        local d = sqrt(dx * dx + dy * dy)
-        if d > Q.AGGRO_GAP * 2 + Q.AGGRO_HL then
-            local ux, uy = dx / d, dy / d
-            local ox, oy = -uy * Q.AGGRO_SIDE, ux * Q.AGGRO_SIDE
-            local tx, ty = fig.sx - ux * Q.AGGRO_GAP + ox, fig.sy - uy * Q.AGGRO_GAP + oy
-            local hx, hy = tx - ux * Q.AGGRO_HL, ty - uy * Q.AGGRO_HL
-            local sx, sy = bf.sx + ux * Q.AGGRO_GAP + ox, bf.sy + uy * Q.AGGRO_GAP + oy
-            local nx, ny = -uy * aw, ux * aw
-            local wx, wy = -uy * ahw, ux * ahw
-            drawn = PutAffine(aggro, sx - nx / 2, sy - ny / 2, hx - sx, hy - sy, nx, ny)
-                and PutAffine(aggroHead, tx - wx / 2, ty - wy / 2, hx - tx, hy - ty, wx, wy)
-        elseif d >= 2 then
-            local nx, ny = -dy / d * aw, dx / d * aw
-            drawn = PutAffine(aggro, bf.sx - nx / 2, bf.sy - ny / 2, dx, dy, nx, ny)
-            aggroHead:Hide()
-        end
-    end
+    local drawn = fig and fig.shown and bf and bf.shown and AggroLine(aggro, aggroHead, bf, fig, aw, ahw) or false
+    PlaceBodyAggro(scene, t, figs, aw, ahw)
     if drawn then
         stats.aggro = hk
     else

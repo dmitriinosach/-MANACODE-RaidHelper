@@ -102,6 +102,7 @@ ns.replayMarks = {
             { ids = { 72039, 73037, 73038, 73039 }, sub = "SPELL_CAST_START" },
             { ids = { 71718 }, sub = "SPELL_CAST_START" },
             { ids = { 72040 }, sub = "SPELL_CAST_START" },
+            { ids = { 71815, 72809, 72810, 72811 }, sub = "SPELL_CAST_START" },
         },
         [ns.ENC.valithria] = {
             { ids = { 71301, 71305, 72220, 72223, 72224, 72225, 71977, 71987, 72480, 72481, 72482, 72483 },

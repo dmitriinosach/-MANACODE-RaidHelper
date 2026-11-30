@@ -377,7 +377,7 @@ local function ActiveAt(np, t, primary)
     if i > 0 then return np.c.actG[i] end
     return primary
 end
-local function Walk(np, guid, HolderAt, name)
+local function Walk(np, guid, HolderAt, name, pin)
     local c, st, ppy = np.c, np.stats, np.ppy
     np.actI = 0
     local rDef = c.L.hitbox + REACH_PAD
@@ -398,7 +398,7 @@ local function Walk(np, guid, HolderAt, name)
         ns.Jobs.Step(4)
         st.steps = st.steps + 1
         local near = ax ~= nil and t - at <= STEP * 1.5
-        local body = ActiveAt(np, t, guid)
+        local body = pin and guid or ActiveAt(np, t, guid)
         if body ~= cur then
             if cur and near then
                 gx, gy, gt = ax, ay, t
@@ -493,13 +493,46 @@ local function Walk(np, guid, HolderAt, name)
     Settle(tr, soft, hard, stepMax)
     return tr
 end
+local function NameOf(np, guid)
+    return np.names[guid] or ns.NpcName(ns.NpcEntry(guid))
+end
+local function Council(np, main)
+    local seen, list = {}, {}
+    local actG = np.c.actG
+    for i = 0, #actG do
+        local g = i == 0 and main or actG[i]
+        local key = g and ns.NpcKey(g)
+        if key and np.bosses[key] and not seen[g] then
+            seen[g] = true
+            list[#list + 1] = g
+        end
+    end
+    for g in pairs(np.hitT) do
+        local key = ns.NpcKey(g)
+        if key and np.bosses[key] and not seen[g] then
+            seen[g] = true
+            list[#list + 1] = g
+        end
+    end
+    local hitN = np.hitN
+    tsort(list, function(a, b)
+        if (a == main) ~= (b == main) then return a == main end
+        local na, nb = hitN[a] or 0, hitN[b] or 0
+        if na ~= nb then return na > nb end
+        return a < b
+    end)
+    return list
+end
 function NpcPos.Place(np, HolderAt, worlds)
     local p0 = debugprofilestop()
     Order(np)
     local c, scene, st = np.c, np.scene, np.stats
     local guid = worlds and Primary(np, worlds, 1) or Primary(np)
+    np.second, np.others = nil, nil
+    local council = not worlds and c.actT and c.actT[1] and Council(np, guid) or nil
+    if council and #council < 2 then council = nil end
+    if council then guid = council[1] end
     st.guid = guid
-    np.second = nil
     if not guid and not (c.fixed and c.fixed.n > 0) and not (c.actT and c.actT[1]) then
         PlaceAdds(np)
         st.ms = debugprofilestop() - p0
@@ -511,7 +544,8 @@ function NpcPos.Place(np, HolderAt, worlds)
     local rDef = L.hitbox + REACH_PAD
     st.r, st.rData = rDef, rDef
     if guid then st.r = Body(np, guid).rYd end
-    local tr = Walk(np, guid, HolderAt, scene.bossName or ns.EncName(scene.fight.boss))
+    if council then scene.bossName = NameOf(np, guid) end
+    local tr = Walk(np, guid, HolderAt, scene.bossName or ns.EncName(scene.fight.boss), council ~= nil)
     if tr.n > 0 then
         scene.boss = tr
         scene.bossName = scene.bossName or ns.EncName(scene.fight.boss)
@@ -524,6 +558,17 @@ function NpcPos.Place(np, HolderAt, worlds)
         local tr2 = Walk(np, other, HolderAt, np.names[other] or scene.bossName or "")
         np.witness = witness
         if tr2.n > 0 then np.second = { guid = other, tr = tr2, world = worlds[ns.NpcEntry(other) or 0] } end
+    end
+    if council then
+        local witness = np.witness
+        np.witness = nil
+        np.others = {}
+        for i = 2, #council do
+            local g = council[i]
+            local tri = Walk(np, g, HolderAt, NameOf(np, g), true)
+            if tri.n > 0 then np.others[#np.others + 1] = { guid = g, tr = tri } end
+        end
+        np.witness = witness
     end
     PlaceAdds(np)
     st.ms = debugprofilestop() - p0

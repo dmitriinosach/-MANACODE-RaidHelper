@@ -75,8 +75,8 @@ Replay.ROOMS = {
     putricide = { boss = ns.ENC.putricide, floor = 5, tex = "putricide", cx = 125, cy = 355, r = 52, pack = "ICC" },
     council = { boss = ns.ENC.council, floor = 5, tex = "council", cx = 518, cy = 95, r = 58, pack = "ICC", sky = "citadel" },
     valithria = { boss = ns.ENC.valithria, floor = 5, tex = "valithria", cx = 769, cy = 475, r = 85, pack = "ICC" },
-    sindragosa = { boss = ns.ENC.sindragosa, floor = 4, tex = "sindragosa", cx = 365, cy = 115, r = 78, pack = "ICC",
-                   sky = "icecrown" },
+    sindragosa = { boss = ns.ENC.sindragosa, floor = 4, tex = "sindragosa", cx = 365, cy = 115, r = 140, pack = "ICC",
+                   frame = 78, sky = "icecrown" },
     frostmourne = { boss = ns.ENC.lichking, floor = 8, tex = "frostmourne", cx = 470, cy = 365, r = 130, pack = "ICC" },
     halion = { boss = ns.ENC.halion, floor = 0, tex = "halion", cx = 495, cy = 366, r = 80, pack = "RS" },
     leviathan = { boss = ns.ENC.leviathan, floor = 1, tex = "leviathan", cx = 493, cy = 276, r = 40, pack = "ULD" },
@@ -368,6 +368,7 @@ local function FillTracks(fight, frames, scene)
                 lastRef[name] = p
                 local hp = p.hp or 0
                 local top = p.max
+                if top and top > (tr.top or 0) then tr.top = top end
                 local pct = hp > 0 and (top and top > 0 and min(1, hp / top) or 1) or 0
                 local x = valid and p.x * AREA_W or -1
                 local y = valid and p.y * AREA_H or -1
@@ -479,9 +480,10 @@ end
 local function FitCircle(scene)
     local room = scene.room
     if room then
-        scene.cx, scene.cy, scene.r = room.cx, room.cy, room.r
+        local fr = room.frame or room.r
+        scene.cx, scene.cy, scene.r = room.cx, room.cy, fr
         local out, all = 0, 0
-        local l, r, t, b = room.cx - room.r, room.cx + room.r, room.cy - room.r, room.cy + room.r
+        local l, r, t, b = room.cx - fr, room.cx + fr, room.cy - fr, room.cy + fr
         local tracks = scene.tracks
         for k = 1, #tracks do
             local tr = tracks[k]
@@ -491,7 +493,7 @@ local function FitCircle(scene)
                 if x >= 0 then
                     all = all + 1
                     local dx, dy = x - room.cx, y - room.cy
-                    if dx * dx + dy * dy > room.r * room.r * OUT_K then
+                    if dx * dx + dy * dy > fr * fr * OUT_K then
                         out = out + 1
                         if x < l then l = x elseif x > r then r = x end
                         if y < t then t = y elseif y > b then b = y end
@@ -711,8 +713,11 @@ local function SampleOne(st, tr, t, ppy, boss, lead)
 end
 local function SampleBoss(scene, t)
     local st, tr = scene.bossState, scene.boss
-    local hp = scene.layers and ns.ReplayLayers.BossHp(scene, t)
+    local L = scene.layers
+    local hp = L and ns.ReplayLayers.BossHp(scene, t)
     st.hp, st.hpOk = hp or 1, hp ~= nil
+    st.idle = L ~= nil and L.mainGuid ~= nil and ns.ReplayLayers.Idle(L, L.mainGuid, t)
+    st.ghost = st.idle
     if not tr then
         st.vis = false
         return

@@ -36,6 +36,9 @@ Raid Helper records your raid and turns it into answers: who died and why, who s
 - **Mini window** — Fault list / DPS / HPS / Targets; DPS during combat like Skada, the fault list after it; pick any attempt from a list; report to chat.
 - **Panel** — live DPS/HPS graphs, consumables of the raid (who needs to refresh), CPU load.
 
+### Tactics board (ManaCode Tactics, separate addon)
+- **[ManaCode Tactics](https://github.com/dmitriinosach/-MANACODE-Tactics)** — the raid leader draws curves, lines, circles, arrows and boss markers on the floor map, the raid with the addon sees it at once. With Raid Helper it is the Tactics tab in the main window, with the fight map, the whole floor and the hall in 3D, plus a pen in the replay. It comes in the full archive next to Raid Helper; in ManacodeUpdate — the Tactics checkbox among the modules.
+
 ## Screenshots
 
 ![Raid summary in Discord](screens/discord-raid.png)
@@ -95,6 +98,9 @@ Raid Helper записывает рейд и отвечает на вопрос�
 ### Всегда под рукой
 - **Мини-окно** — Косячница / ДПС / ХПС / Цели; в бою ДПС как в Skada, после боя — косяки; выбор попытки списком; отчёт в чат.
 - **Панель** — графики ДПС/ХПС, банки рейда (кому обновить), нагрузка на ЦП.
+
+### Доска тактики (ManaCode Tactics, отдельный аддон)
+- **[ManaCode Tactics](https://github.com/dmitriinosach/-MANACODE-Tactics)** — РЛ рисует на карте этажа кривые, линии, круги, стрелки и значки боссов, рейд с аддоном видит то же сразу. С Raid Helper — вкладка «Тактика» в главном окне: карта боя, этаж целиком, зал в 3D, а в реплее — ручка. Лежит в полном архиве рядом с Raid Helper; в ManacodeUpdate — галочка «Тактика» в модулях.
 
 ## Скриншоты
 

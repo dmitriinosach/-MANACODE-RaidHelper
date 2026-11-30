@@ -60,6 +60,7 @@ local REMOVED = { SPELL_AURA_REMOVED = true, SPELL_AURA_BROKEN = true, SPELL_AUR
 local DAMAGE = { SPELL_DAMAGE = true, SPELL_PERIODIC_DAMAGE = true }
 local CASTS = { SPELL_CAST_START = true, SPELL_CAST_SUCCESS = true }
 local SWING = { SWING_DAMAGE = true, SWING_MISSED = true }
+local HIT = { SPELL_DAMAGE = true, SPELL_MISSED = true }
 local ANY = setmetatable({}, { __index = function() return true end })
 local Layers = {}
 ns.ReplayLayers = Layers
@@ -1314,6 +1315,39 @@ local function FinishBossHp(c, segs, to, first, realms)
     for i = #bodies, BOSS_HP_BODIES + 1, -1 do bodies[i] = nil end
     c.L.bossBodies = #bodies > 0 and bodies or nil
 end
+local function CouncilBodies(scene, c, np)
+    local others = np and np.others
+    if not others then return end
+    local L = c.L
+    local byGuid = {}
+    local bodies = L.bossBodies
+    for i = 1, bodies and #bodies or 0 do byGuid[bodies[i].guid] = bodies[i] end
+    L.mainGuid = np.stats.guid
+    L.mainBody = L.mainGuid and byGuid[L.mainGuid] or nil
+    L.actT, L.actG = c.actT, c.actG
+    L.bodies = {}
+    for i = 1, #others do
+        local o = others[i]
+        local tr = o.tr
+        Steady({ boss = tr, ppy = scene.ppy })
+        tr.boss, tr.own, tr.guid, tr.npc = true, true, o.guid, ns.NpcEntry(o.guid)
+        tr.from, tr.to = c.from, c.to
+        local b = byGuid[o.guid]
+        if b then tr.hpT, tr.hpV, tr.hpI = b.hpT, b.hpV, 1 end
+        L.adds[#L.adds + 1] = tr
+        L.bodies[#L.bodies + 1] = tr
+    end
+end
+function Layers.Idle(L, guid, t)
+    local T = L and L.actT
+    if not (T and guid and T[1] and T[1] <= t) then return false end
+    local lo, hi = 1, #T
+    while lo < hi do
+        local mid = floor((lo + hi + 1) / 2)
+        if T[mid] <= t then lo = mid else hi = mid - 1 end
+    end
+    return L.actG[lo] ~= guid
+end
 local function Tanks(c)
     local total = 0
     for _, n in pairs(c.tankHits) do total = total + n end
@@ -1373,6 +1407,10 @@ function Layers.Build(scene)
     local MO = ns.ReplayMode
     local mo = MO and MO.New(scene)
     local moSubs = MO and MO.SUBS
+    local FO = ns.ReplayFoes
+    local fo = FO and FO.New(scene)
+    local foSubs = FO and FO.SUBS
+    local foAdds = fo and fo.adds
     local segs = ns.Encounters.Segs(fight)
     local span, read0 = 0, ns.Store.Read()
     for o = 1, #segs do span = span + ns.Store.Span(segs[o], fight.from, fight.to) end
@@ -1383,6 +1421,7 @@ function Layers.Build(scene)
     local clWant, clKeys = cl and cl.want, cl and cl.wantKey
     local phHooks = ph and ph.idx.hooks
     local ruNames, ruOpen = ru and ru.names, ru and ru.open
+    local bossKeys, melee = ru and ru.boss, c.melee
     local Step, Progress, Feed, NpcFeed = ns.Jobs.Step, ns.Jobs.Progress, ns.Phases.Feed, ns.NpcPos and ns.NpcPos.Feed
     local Read = ns.Store.Read
     ns.Jobs.Part(0, WALK_SHARE)
@@ -1406,11 +1445,28 @@ function Layers.Build(scene)
             if ph and (ph.due or (id and phHooks[id])) then Feed(ph, ts, sub, a1) end
             if ru and ((src and ruNames[src])
                 or (dst and ruOpen[dst] and (sub == "UNIT_DIED" or sub == "SPELL_INTERRUPT"))) then
-                RU.Event(ru, ts, sub, src, dst, a1, a2, a3, id)
+                RU.Event(ru, ts, sub, src, dst, a1, a2, a3, id, dstGUID, dstKey or false)
+            elseif ru and id and HIT[sub] and srcKey and bossKeys[srcKey] and dst and ruNames[dst]
+                and not (melee and sk and melee[sk]) then
+                RU.Hit(ru, ts, dst, id, sub == "SPELL_DAMAGE" and tonumber(a4) or nil)
             end
-            if ar and arSubs[sub] then AR.Event(ar, ts, sub, src, dstGUID, dst, id, srcKey) end
+            if ar and arSubs[sub] then
+                AR.Event(ar, ts, sub, src, dstGUID, dst, id, srcKey,
+                    sub == "SPELL_HEAL" and (tonumber(a4) or 0) - (tonumber(a5) or 0)
+                    or (sub == "SPELL_DAMAGE" or sub == "RANGE_DAMAGE") and tonumber(a4)
+                    or sub == "SWING_DAMAGE" and tonumber(a1) or nil, srcGUID)
+            end
             if rd and rdSubs[sub] then RD.Event(rd, ts, sub, src, dst, a1, a2, a4, sk) end
             if mo and moSubs[sub] then MO.Event(mo, ts, sub, src, dst, a1, a2, a4, a5) end
+            if fo then
+                if foSubs[sub] then FO.Event(fo, ts, sub, src, dstGUID, dst, dstFlags, a1, a4, a5, dstKey) end
+                if srcKey and CASTS[sub] then FO.Cast(fo, ts, sub, srcGUID, sk, id, fo.bosses[srcKey]) end
+                if srcKey and foAdds[srcKey] then
+                    FO.Seen(fo, ts, srcGUID, srcKey)
+                elseif dstKey and foAdds[dstKey] then
+                    FO.Seen(fo, ts, dstGUID, dstKey)
+                end
+            end
             Dispatch(c, ts, sub, srcGUID, src, srcFlags, dstGUID, dst, dstFlags, a1, a2, a4, sk, srcKey, dstKey)
             if fc then FC.Event(fc, ts, sub, srcGUID, src, srcFlags, dstGUID, dst, dstFlags, a1, a2, a4, a5, skF) end
             if id then
@@ -1457,6 +1513,7 @@ function Layers.Build(scene)
     if RU then RU.Build(scene, segs, ru) end
     if rd then RD.Done(rd, scene) end
     if mo then MO.Done(mo, c.L) end
+    if fo then FO.Done(fo, c.L) end
     if fc then
         FC.Done(fc, c.L, feedRes)
         FC.Keep(fight, FC.Pack(c.L))
@@ -1475,6 +1532,7 @@ function Layers.Build(scene)
     if rm then RM.Flasks(rm, c.L, scene) end
     if oz then OZ.Done(oz, c.L, scene, PosAt, c.ppy) end
     FinishBossHp(c, segs, fight.to, np and np.stats.guid, rr)
+    CouncilBodies(scene, c, np)
     Carry(scene, c)
     if rr then RR.Body(rr, c.L, np and np.stats.guid) end
     if rr and not c.boss2 then
@@ -1487,6 +1545,7 @@ function Layers.Build(scene)
     PlaceCones(scene, c)
     if cl then CL.Done(cl, c.L, scene, c.bosses) end
     c.L.bsT = c.swT
+    c.L.actT, c.L.actG = c.actT, c.actG
     c.L.ms = debugprofilestop() - p0
     scene.layers = c.L
     return c.L
@@ -1577,6 +1636,7 @@ function Layers.BossHp(scene, t, world)
     local L = scene.layers
     local bodies = L and L.bossBodies
     if not bodies then return nil end
+    if L.mainBody then return Layers.AddHp(L.mainBody, t) end
     local R = L.realm
     local shared = R ~= nil and L.boss2 ~= nil
     if shared then
@@ -1591,6 +1651,11 @@ function Layers.BossHp(scene, t, world)
         if any then return any end
     end
     return last and Layers.AddHp(last, t) or nil
+end
+function Layers.BodyHp(b, t)
+    local T = b.hpT
+    if T[1] - BOSS_HP_LEAD > t or t > T[#T] + BOSS_HP_HOLD then return nil end
+    return Layers.AddHp(b, t)
 end
 function Layers.Rage(L, t)
     if not L then return false end

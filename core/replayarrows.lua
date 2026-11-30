@@ -26,9 +26,9 @@ ns.ReplayArrows = AR
 AR.SUBS = SUBS
 function AR.New(scene)
     return { names = ns.Replay.ByK(scene), bosses = ns.Index.BossKeys(scene.fight), raw = {}, selfCast = {},
-             boss = { t = {}, id = {}, k = {}, n = 0 } }
+             boss = { t = {}, id = {}, k = {}, g = {}, n = 0 } }
 end
-function AR.Event(c, ts, sub, src, dstGUID, dst, id, srcKey)
+function AR.Event(c, ts, sub, src, dstGUID, dst, id, srcKey, amt, srcGUID)
     local names = c.names
     local k = src and names[src]
     if k then
@@ -45,13 +45,15 @@ function AR.Event(c, ts, sub, src, dstGUID, dst, id, srcKey)
         if not g or g == "" then return end
         local r = c.raw[k]
         if not r then
-            r = { t = {}, id = {}, g = {}, cast = {}, n = 0 }
+            r = { t = {}, id = {}, g = {}, cast = {}, nm = {}, amt = {}, n = 0 }
             c.raw[k] = r
         end
         local n = r.n + 1
         r.n = n
         r.t[n], r.id[n], r.g[n] = ts, SWINGS[sub] and SWING_ID or id or SWING_ID, g
         r.cast[n] = sub == "SPELL_CAST_SUCCESS" or sub == "SPELL_CAST_START"
+        r.nm[n] = type(g) == "string" and dst or false
+        r.amt[n] = amt or false
         return
     end
     if srcKey and c.bosses[srcKey] and (sub == "SPELL_CAST_SUCCESS" or sub == "SPELL_CAST_START") then
@@ -60,10 +62,10 @@ function AR.Event(c, ts, sub, src, dstGUID, dst, id, srcKey)
         local b = c.boss
         local p = b.n
         id = id or SWING_ID
-        if p > 0 and b.k[p] == tk and b.id[p] == id and ts - b.t[p] < BOSS_HOLD then return end
+        if p > 0 and b.k[p] == tk and b.id[p] == id and b.g[p] == (srcGUID or false) and ts - b.t[p] < BOSS_HOLD then return end
         local n = p + 1
         b.n = n
-        b.t[n], b.id[n], b.k[n] = ts, id, tk
+        b.t[n], b.id[n], b.k[n], b.g[n] = ts, id, tk, srcGUID or false
     end
 end
 local function Resolve(g, addBy, bosses)
@@ -126,9 +128,10 @@ local function AoeIds(r, tg)
 end
 local function BySpell(r, tg)
     local byId = {}
+    local nm = r.nm or {}
     for j = 1, r.n do
         local id = r.id[j]
-        if id ~= SWING_ID and tg[j] then
+        if id ~= SWING_ID and (tg[j] or nm[j]) then
             local l = byId[id]
             if not l then l = {}; byId[id] = l end
             l[#l + 1] = j
@@ -136,7 +139,7 @@ local function BySpell(r, tg)
     end
     return byId
 end
-local function CastSpans(spans, r, tg, cs, byId, aoe, targets)
+local function CastSpans(spans, r, tg, cs, byId, aoe, targets, amts)
     if not cs then return end
     local pos = {}
     local R = cs.R
@@ -151,8 +154,21 @@ local function CastSpans(spans, r, tg, cs, byId, aoe, targets)
             local j = l[p]
             if j and r.t[j] <= rec.stop + CAST_FLY then
                 local g = tg[j]
-                spans[#spans + 1] = { from = rec.from, to = r.t[j] + CAST_TAIL, tg = g, heal = type(g) == "number" and g > 0 }
-                if not aoe[rec.id] then targets[rec] = g end
+                if g then
+                    spans[#spans + 1] = { from = rec.from, to = r.t[j] + CAST_TAIL, tg = g,
+                                          heal = type(g) == "number" and g > 0 }
+                end
+                if not aoe[rec.id] then targets[rec] = g or r.nm[j] or nil end
+                local q, hi = p, rec.stop + CAST_FLY
+                while r.amt and l[q] and r.t[l[q]] <= hi do
+                    local i = l[q]
+                    if r.amt[i] then
+                        amts[rec] = r.amt[i]
+                        break
+                    end
+                    if q > p and r.cast[i] then break end
+                    q = q + 1
+                end
             end
         end
     end
@@ -173,7 +189,7 @@ local function InstantTargets(r, tg, ins, byId, aoe, selfCast, k)
             local i = l[p]
             local at = r.t[i]
             if at >= t and at <= t + CAST_FLY and at < (nextAt[id] or huge) and (at == t or not r.cast[i]) then
-                targets[j] = tg[i]
+                targets[j] = tg[i] or r.nm[i] or nil
             end
         end
         nextAt[id] = t
@@ -202,7 +218,7 @@ function AR.Done(c, L, scene)
     for i = 1, #(L.adds or {}) do addBy[L.adds[i].guid] = L.adds[i] end
     local units = scene.units or {}
     local casts, inst = units.casts or {}, units.inst or {}
-    local castTargets, instTargets = {}, {}
+    local castTargets, instTargets, castAmt = {}, {}, {}
     local lanes, stats = {}, { arrows = 0, raw = 0, aoe = 0 }
     for k, track in ipairs(scene.tracks) do
         local r = c.raw[k] or { n = 0 }
@@ -214,7 +230,7 @@ function AR.Done(c, L, scene)
         HitSpans(r, tg, aoe, spans)
         local byId, own = BySpell(r, tg), c.selfCast[k]
         local cs = casts[track.name]
-        CastSpans(spans, r, tg, cs, byId, aoe, castTargets)
+        CastSpans(spans, r, tg, cs, byId, aoe, castTargets, castAmt)
         if own and cs then
             for _, rec in ipairs(cs.R) do
                 local times = not aoe[rec.id] and own[rec.id]
@@ -228,12 +244,13 @@ function AR.Done(c, L, scene)
         stats.arrows = stats.arrows + #lane.F
     end
     local b = c.boss
-    local boss = { F = {}, T = {}, G = {}, I = {}, i = 1 }
+    local boss = { F = {}, T = {}, G = {}, I = {}, S = {}, i = 1 }
     for j = 1, b.n do
-        boss.F[j], boss.T[j], boss.G[j], boss.I[j] = b.t[j], b.t[j] + BOSS_HOLD, b.k[j], b.id[j]
+        boss.F[j], boss.T[j], boss.G[j], boss.I[j], boss.S[j] = b.t[j], b.t[j] + BOSS_HOLD, b.k[j], b.id[j], b.g[j]
     end
     stats.boss = b.n
-    local out = { lanes = lanes, boss = boss, stats = stats, castTargets = castTargets, instTargets = instTargets }
+    local out = { lanes = lanes, boss = boss, stats = stats, castTargets = castTargets, instTargets = instTargets,
+                  castAmt = castAmt }
     L.arrows = out
     return out
 end

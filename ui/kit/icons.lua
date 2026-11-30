@@ -23,7 +23,6 @@ local CLASSES_TEX = "Interface\\Glues\\CharacterCreate\\UI-CharacterCreate-Class
 local CIRCLES_TEX = "Interface\\TargetingFrame\\UI-Classes-Circles"
 local CIRCLE_INSET = 3 / 256
 local ROLE_TEX = "Interface\\LFGFrame\\LFGRole"
-local PORTRAIT = "Interface\\LFGFrame\\UI-LFG-ICON-PORTRAITROLES"
 local MARK_TEX = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_%d"
 local HEROIC_TEX = "Interface\\LFGFrame\\UI-LFG-ICON-HEROIC"
 local FOLD_TEX = "Interface\\ChatFrame\\ChatFrameExpandArrow"
@@ -45,11 +44,6 @@ local ROLE_COORD = {
     dd = { 0.25, 0.5, 0, 1 },
     tank = { 0.5, 0.75, 0, 1 },
     heal = { 0.75, 1, 0, 1 },
-}
-local PORTRAIT_COORD = {
-    heal = { 20 / 64, 39 / 64, 1 / 64, 20 / 64 },
-    tank = { 0, 19 / 64, 22 / 64, 41 / 64 },
-    dd = { 20 / 64, 39 / 64, 22 / 64, 41 / 64 },
 }
 Kit.FLAG_TEX = {
     leader = "Interface\\GroupFrame\\UI-Group-LeaderIcon",
@@ -98,9 +92,7 @@ function Icon.Role(tex, grp)
     tex:SetTexCoord(c[1], c[2], c[3], c[4])
 end
 function Icon.RoleBig(tex, grp)
-    local c = PORTRAIT_COORD[grp or "dd"] or PORTRAIT_COORD.dd
-    tex:SetTexture(PORTRAIT)
-    tex:SetTexCoord(c[1], c[2], c[3], c[4])
+    Kit.RolePic(tex, grp)
 end
 function Icon.Mark(tex, i)
     tex:SetTexture(MARK_TEX:format(i))

@@ -76,6 +76,7 @@ local Iso
 local Tick
 local SetFocus
 local SetHeal
+local SetStrong
 local UpdateSceneBtn
 local StepFight
 local shared
@@ -174,7 +175,7 @@ local function LayoutNav()
     local th = Kit.Theme()
     local g = ui.navGroup
     Kit.Backdrop(g, { backdrop = th.window.backdrop, bg = th.tab.fill.color, border = th.window.border })
-    local inner = max(0, th.tab.rim - NAV_PARTPAD)
+    local inner = max(th.tab.join, th.tab.rim - NAV_PARTPAD)
     local x = dim.viewW - NAV_RIGHT - inner - NAV_BTN
     local y = inner
     local function Place(b, name)
@@ -205,6 +206,16 @@ local function LayoutNav()
         elseif b.sep then
             b.sep:Hide()
         end
+    end
+    local ext = ns.ReplayExt and ns.ReplayExt.Buttons() or {}
+    for i = 1, #ext do
+        local b = ext[i]
+        y = y + NAV_SEP
+        b.sep:ClearAllPoints()
+        b.sep:SetPoint("TOPLEFT", g, "TOPLEFT", inner, -y)
+        b.sep:Show()
+        y = y + 1 + NAV_SEP
+        Place(b, "ext" .. i)
     end
     g:SetWidth(NAV_BTN + inner * 2)
     g:SetHeight(y + inner)
@@ -241,6 +252,7 @@ local function Resize(vw, vh)
     LayoutNav()
     FitLegend()
     if ns.ReplayRaidView then ns.ReplayRaidView.Layout() end
+    if ns.ReplayFoesView then ns.ReplayFoesView.Layout() end
     PlaceBar()
     Bar.Use(run.base)
     ui.status:SetWidth(min(STATUS_W, vw - NAV_W * 2))
@@ -340,6 +352,16 @@ local function BuildNav(top)
     ui.modeBtn = ui.nav.mode
     Kit.Bind(ui.modeBtn.text, "GameFontNormalSmall")
     ui.nav.scene:Hide()
+    if ns.ReplayExt then
+        ns.ReplayExt.Bind({
+            ui = ui, run = run, cam = cam, layout = LayoutNav,
+            make = function(parent, icon, tip, act)
+                local b = NavButton(parent, icon, "iso.tip.help")
+                b.tip, b.tipClick = tip, act
+                return b
+            end,
+        })
+    end
     LayoutNav()
     BuildLegend(top)
 end
@@ -373,16 +395,21 @@ local function BuildView(frame)
     local sky = CreateFrame("Frame", nil, frame)
     sky:SetAllPoints(view)
     sky:SetFrameLevel(view:GetFrameLevel())
-    view:SetFrameLevel(view:GetFrameLevel() + 1)
+    local ground = CreateFrame("Frame", nil, frame)
+    ground:SetAllPoints(view)
+    ground:SetFrameLevel(view:GetFrameLevel() + 1)
+    view:SetFrameLevel(view:GetFrameLevel() + 2)
     view:EnableMouse(true)
     view:EnableMouseWheel(true)
     view:SetScript("OnMouseDown", IsoCam.ViewDown)
     view:SetScript("OnMouseUp", IsoCam.ViewUp)
     view:SetScript("OnMouseWheel", IsoCam.Wheel)
-    local bg = view:CreateTexture(nil, "BACKGROUND")
+    local bg = ground:CreateTexture(nil, "BACKGROUND")
     bg:SetAllPoints(view)
     Kit.Paint(bg, "surface.page")
     ns.ReplaySky.Build(sky, bg)
+    ns.ReplayFloorView.Build(ground)
+    ui.ground = ground
     ui.view = view
     ui.marks = CreateFrame("Frame", nil, view)
     ui.marks:SetAllPoints(view)
@@ -420,20 +447,23 @@ local function BuildView(frame)
 end
 function IsoBuild.ShowFocus(name)
     local Realm = ns.ReplayRealmView
+    local strip = ns.ReplayFoesView and ns.ReplayFoesView.Height() or 0
     if not name then
         ui.focus:Hide()
         ui.focusX:Hide()
-        if Realm then Realm.Below(0) end
+        if Realm then Realm.Below(strip) end
         return
     end
     ui.focus:SetText(string.format(ns.T("iso.focus"), name))
+    ui.focus:ClearAllPoints()
+    ui.focus:SetPoint("TOPLEFT", ui.view, "TOPLEFT", 8, -8 - strip)
     ui.focus:Show()
     ui.focusX:ClearAllPoints()
     ui.focusX:SetPoint("LEFT", ui.focus, "LEFT", ceil((ui.focus:GetStringWidth() or 0) + FOCUS_GAP), 0)
     ui.focusX:Show()
     if Realm then
         local th = ui.focus:GetStringHeight() or 0
-        Realm.Below(ceil(max(th, (th + (ui.focusX:GetHeight() or 0)) / 2)) + FOCUS_GAP)
+        Realm.Below(strip + ceil(max(th, (th + (ui.focusX:GetHeight() or 0)) / 2)) + FOCUS_GAP)
     end
 end
 local function BuildBottom()
@@ -442,6 +472,8 @@ local function BuildBottom()
     ViewMenu.Build(ui, run, {
         SetHeal = SetHeal,
         Heal = function() return run.focusHeal end,
+        SetStrong = function(on) SetStrong(on) end,
+        Strong = function() return IsoCam.Saved().strong ~= false end,
         SetGeo = function(on) Iso.SetGeo(on, true) end,
         Room = function() return run.scene and run.scene.room end,
     })
@@ -515,6 +547,8 @@ local function Build()
     Size.Bind(frame, function() Iso.Hide() end, Resize, Around, function(step) StepFight(step) end)
     if ns.ReplayModeView then ns.ReplayModeView.Build(ui) end
     if ns.ReplayRaidView then ns.ReplayRaidView.Build(ui) end
+    if ns.ReplayFoesView then ns.ReplayFoesView.Build(ui) end
+    ns.ReplayThreatView.Build(ui.view)
     ui.title = Size.TitleText()
     ui.prevBtn, ui.nextBtn = Size.Nav()
     Size.Restore()
@@ -551,6 +585,7 @@ function IsoBuild.Bind(s)
     shared = s
     ui, run, cam, Iso, Tick = s.ui, s.run, s.cam, s.Iso, s.Tick
     SetFocus, SetHeal, UpdateSceneBtn, StepFight = s.SetFocus, s.SetHeal, s.UpdateSceneBtn, s.StepFight
+    SetStrong = s.SetStrong
 end
 function IsoBuild.Box()
     local aw = Around()

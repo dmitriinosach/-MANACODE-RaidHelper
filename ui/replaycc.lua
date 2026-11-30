@@ -175,34 +175,46 @@ function V.Place(scene, t, figs)
 end
 local tip = { fig = nil, add = nil, key = nil }
 local tipRows = {}
+function V.CcRows(scene, add, t, lines)
+    local S = add and add.ccS
+    if not S then return 0 end
+    local key = 0
+    local F, T, By = add.ccF, add.ccT, add.ccBy
+    local list = ns.replayData.addCcList
+    local byK = lines and ns.Replay.ByK(scene)
+    for i = 1, #S do
+        if F[i] <= t and T[i] > t then
+            key = key * 31 % 1000003 + i
+            if lines then
+                local who = By[i] or nil
+                local k = who and byK[who]
+                lines[#lines + 1] = { kind = "row", left = who or "?", class = k and scene.tracks[k].class or nil,
+                                      right = ns.SpellName(list[S[i]].name) }
+            end
+        end
+    end
+    return key
+end
 function V.AddHover(scene, fig, t)
     local add = fig and fig.ccAdd
+    local boss = fig and not add and fig.isBoss
+    local FV = ns.ReplayFoesView
+    local hits = (add or boss) and FV and scene and FV.Opt("hits") and scene.layers and scene.layers.foes
     local n = add and add.ccS and ns.ReplayLayers.AddCc(add, t, tipRows) or 0
-    if n == 0 then
+    if n == 0 and not hits then
         if tip.fig then
             tip.fig, tip.add, tip.key = nil, nil, nil
             Kit.Tip.Hide()
         end
         return
     end
-    local key = 0
-    local S, F, T, By = add.ccS, add.ccF, add.ccT, add.ccBy
-    for i = 1, #S do
-        if F[i] <= t and T[i] > t then key = key * 31 % 1000003 + i end
-    end
+    local kind = add and "add" or "boss"
+    local key = V.CcRows(scene, add, t, nil) * 7919 + (hits and FV.HitKey(scene, kind, add, t) or 0)
     if tip.fig == fig and tip.add == add and tip.key == key then return end
     tip.fig, tip.add, tip.key = fig, add, key
-    local list = ns.replayData.addCcList
-    local byK = ns.Replay.ByK(scene)
-    local lines = { { kind = "head", left = add.name } }
-    for i = 1, #S do
-        if F[i] <= t and T[i] > t then
-            local who = By[i] or nil
-            local k = who and byK[who]
-            lines[#lines + 1] = { kind = "row", left = who or "?", class = k and scene.tracks[k].class or nil,
-                                  right = ns.SpellName(list[S[i]].name) }
-        end
-    end
+    local lines = { { kind = "head", left = add and add.name or fig.name or "" } }
+    V.CcRows(scene, add, t, lines)
+    if hits then FV.HitLines(scene, kind, add, t, lines) end
     Kit.Tip.ShowRight(fig, lines)
 end
 function V.Clear()

@@ -33,8 +33,16 @@ local function CastTime(id)
     return v / 1000
 end
 function RU.New(scene)
-    return { names = ns.Replay.ByK(scene), open = {}, fw = {}, succ = {}, wait = {}, done = {}, out = {}, inst = {}, vpow = {},
-             stats = { casts = 0, chans = 0, ends = 0, cuts = 0, guessed = 0, instants = 0 } }
+    local enc = scene.fight and scene.fight.boss
+    local boss = {}
+    if enc then
+        boss[enc] = true
+        for key, e in pairs(ns.bosses or {}) do
+            if e == enc then boss[key] = true end
+        end
+    end
+    return { names = ns.Replay.ByK(scene), open = {}, fw = {}, succ = {}, wait = {}, done = {}, out = {}, inst = {}, vpow = {}, hits = {}, gOf = {},
+             boss = boss, stats = { casts = 0, chans = 0, ends = 0, cuts = 0, guessed = 0, instants = 0 } }
 end
 local function Add(c, name, rec)
     local list = c.out[name]
@@ -75,13 +83,13 @@ end
 local function Noise(id)
     return id == nil or AUTO[id] == true or (ns.recProcs ~= nil and ns.recProcs[id] ~= nil)
 end
-local function OnSucc(c, name, ts, id)
+local function OnSucc(c, name, ts, id, dst, npc)
     local s = { ts = ts, id = id }
     c.succ[name] = s
     local d = c.done[name]
     if d and d.id == id and ts - d.ts <= MATCH then return end
     if Noise(id) then return end
-    local rec = { t = ts, id = id }
+    local rec = { t = ts, id = id, tn = dst, tg = npc }
     s.inst = rec
     local list = c.inst[name]
     if not list then
@@ -138,7 +146,7 @@ local function OnFw(c, ts, name, kind, left, aim, spell)
         Close(c, name, ts, true)
     end
 end
-function RU.Event(c, ts, sub, src, dst, a1, a2, a3, id)
+function RU.Event(c, ts, sub, src, dst, a1, a2, a3, id, dstGUID, dstKey)
     if sub == FW then
         if src and c.names[src] then OnFw(c, ts, src, tonumber(a1) or -1, tonumber(a2), dst ~= "" and dst or nil, a3) end
         return
@@ -166,6 +174,9 @@ function RU.Event(c, ts, sub, src, dst, a1, a2, a3, id)
     end
     if not src or not c.names[src] then return end
     id = id or tonumber(a1)
+    if dst == "" then dst = nil end
+    local npc = dst and dstKey and c.boss[dstKey] and dstGUID or nil
+    if npc then c.gOf[dst] = npc end
     local w = c.wait[src]
     if w and id and a2 == w.name then
         w.id = id
@@ -188,27 +199,38 @@ function RU.Event(c, ts, sub, src, dst, a1, a2, a3, id)
         if rec and not rec.chan and rec.id == id then
             c.open[src] = nil
             rec.stop = ts
+            if dst then rec.tn, rec.tg = dst, npc end
             return
         end
         local p = TakeFw(c, src, ts, K_CHAN)
         if p and p.rec then
             if p.rec.name ~= a2 then
                 c.fw[src] = p
-                OnSucc(c, src, ts, id)
+                OnSucc(c, src, ts, id, dst, npc)
             end
         elseif p then
             OpenChan(c, src, p.ts, id, p.left, p.aim)
         else
-            OnSucc(c, src, ts, id)
+            OnSucc(c, src, ts, id, dst, npc)
         end
     elseif DAMAGE[sub] then
         local rec = Live(c, src, ts)
         if rec and not rec.chan and not rec.to and rec.id == id then
             c.open[src] = nil
             rec.stop = ts
+            if dst then rec.tn, rec.tg = dst, npc end
             c.done[src] = { id = id, ts = ts }
         end
     end
+end
+function RU.Hit(c, ts, dst, id, amount)
+    local h = c.hits[dst]
+    if not h then
+        h = { T = {}, R = {}, A = {} }
+        c.hits[dst] = h
+    end
+    local n = #h.T + 1
+    h.T[n], h.R[n], h.A[n] = ts, id, amount or 0
 end
 local function Finish(c, to)
     for name in pairs(c.open) do
@@ -229,6 +251,8 @@ local function Finish(c, to)
         for i = 1, #list do
             local rec = list[i]
             if not rec.to then rec.to = rec.stop end
+            if not rec.tn and rec.aim then rec.tn = rec.aim end
+            if rec.tn and not rec.tg then rec.tg = c.gOf[rec.tn] end
             if rec.stop and rec.stop > rec.from and (rec.id or not rec.name) then
                 R[#R + 1] = rec
                 F[#F + 1] = rec.from
@@ -245,15 +269,16 @@ local function FinishInst(c)
     local out = {}
     for name, list in pairs(c.inst) do
         tsort(list, ByT)
-        local T, R = {}, {}
+        local T, R, N, G = {}, {}, {}, {}
         for i = 1, #list do
             local rec = list[i]
             if not rec.drop then
-                T[#T + 1], R[#R + 1] = rec.t, rec.id
+                local n = #T + 1
+                T[n], R[n], N[n], G[n] = rec.t, rec.id, rec.tn or false, rec.tg or false
             end
         end
         if #T > 0 then
-            out[name] = { T = T, R = R, i = 1 }
+            out[name] = { T = T, R = R, N = N, G = G, i = 1 }
             c.stats.instants = c.stats.instants + #T
         end
     end
@@ -316,7 +341,7 @@ local function ManaOf(segs, name, from, to)
 end
 function RU.Build(scene, segs, c)
     local out = { mana = {}, casts = c and Finish(c, scene.fight.to) or {}, inst = c and FinishInst(c) or {},
-                  vpow = c and c.vpow or {}, stats = c and c.stats or {} }
+                  vpow = c and c.vpow or {}, stats = c and c.stats or {}, hits = c and c.hits or {} }
     for name, ins in pairs(out.inst) do RU.MarkOff(ins, out.casts[name]) end
     local from, to = scene.from or scene.fight.from, scene.fight.to
     for k = 1, #scene.tracks do

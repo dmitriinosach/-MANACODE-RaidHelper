@@ -123,6 +123,11 @@ local function PlaceCell(cell)
     cell.nick:SetWidth(m.nickW)
     cell.nick:SetHeight(m.nick)
     local y = EDGE + INNER + m.nick + 1
+    cell.rip:ClearAllPoints()
+    cell.rip:SetPoint("TOPLEFT", cell, "TOPLEFT", EDGE + INNER, -y)
+    cell.rip:SetFontObject(m.font)
+    cell.rip:SetWidth(m.nickW)
+    cell.rip:SetHeight(m.nick)
     for i = 1, #cell.auras do
         local a = cell.auras[i]
         a:SetWidth(m.icon)
@@ -163,6 +168,14 @@ local function NewCell(parent)
     c.nick:SetJustifyV("TOP")
     c.nick:SetWordWrap(false)
     Kit.Halo(c.nick)
+    c.rip = c:CreateFontString(nil, "OVERLAY")
+    c.rip:SetFontObject(NickFont())
+    c.rip:SetJustifyH("LEFT")
+    c.rip:SetJustifyV("TOP")
+    c.rip:SetWordWrap(false)
+    Kit.Halo(c.rip)
+    Kit.Text(c.rip, "sem.death")
+    c.rip:Hide()
     c.auras, c.ids = {}, {}
     for i = 1, ns.replayRaid.icons do
         local a = c:CreateTexture(nil, "OVERLAY")
@@ -184,6 +197,7 @@ local function NewCell(parent)
     c:SetScript("OnLeave", function(self)
         if st.hover == self then st.hover = nil end
         Kit.Tip.Hide()
+        if ns.DeathPreviewView then ns.DeathPreviewView.Leave(self) end
     end)
     return c
 end
@@ -458,7 +472,7 @@ end
 V.Layout = Layout
 local function NickText(fs, cell)
     local s = cell.state
-    if s == "" or not V.Opt("state") then
+    if s == "" or s == "rip" or not V.Opt("state") then
         fs:SetText(cell.name)
         Kit.Text(fs, s == "" and "sem.rep.raidText" or "sem.rep.raidOff")
     else
@@ -479,9 +493,27 @@ local function SetHp(cell, hp, state)
     end
     if state ~= cell.state then
         cell.state = state
+        cell.lo, cell.hi = 1, 0
         NickText(cell.nick, cell)
+        if st.hover == cell then CellEnter(cell) end
     end
     if st.low or cell.low then Low(cell) end
+end
+local function SetDied(cell, died, t)
+    cell.died = died
+    if not died then
+        if cell.ripQ then
+            cell.ripQ, cell.ripL = nil, nil
+            cell.rip:Hide()
+        end
+        return
+    end
+    local q = floor(max(0, died - st.scene.pull))
+    local l = floor(max(0, t - died))
+    if q == cell.ripQ and l == cell.ripL then return end
+    cell.ripQ, cell.ripL = q, l
+    cell.rip:SetText(ns.ReplayFigs.DiedText(q, l))
+    cell.rip:Show()
 end
 function V.SetLow(pct)
     st.low = tonumber(pct)
@@ -552,11 +584,12 @@ function V.Place(t)
         local cell = st.cells[i]
         local k = cell.k
         local tr = tracks[k]
-        local hp, dead = RR.Hp(tr, t, hpCur)
+        local hp, dead, died = RR.Hp(tr, t, hpCur)
         local away = R and RR.Away(R, k, t) or 0
         local state = dead and "rip" or (away == 1 and "dc") or (away == 2 and "afk") or ""
+        SetDied(cell, died, t)
         SetHp(cell, hp, state)
-        SetAuras(cell, R and R.per[k], t)
+        SetAuras(cell, not dead and R and R.per[k] or nil, t)
         SetCast(cell, castOn and units and not dead and RU.CastAt(units.casts[tr.name], t) or nil)
         SetMana(cell, manaOn and units and not dead and RU.ManaAt(units.mana[tr.name], t) or nil)
     end
@@ -578,6 +611,8 @@ local function Bind(cell, k)
     cell.cast:Hide()
     cell.mana:Hide()
     cell.manaBg:Hide()
+    cell.died, cell.ripQ, cell.ripL = nil, nil, nil
+    cell.rip:Hide()
 end
 function V.Rewant()
     local scene = st.scene
@@ -586,6 +621,10 @@ function V.Rewant()
     if st.R then RR.Filter(st.R, st.want) end
     for i = 1, #st.cells do st.cells[i].lo, st.cells[i].hi = 1, 0 end
     if ns.ReplayIso.Wake then ns.ReplayIso.Wake() end
+end
+function V.HoverK()
+    local c = st.hover
+    return c and c:IsVisible() and c.k or nil
 end
 function V.Scene()
     return st.scene, st.R, st.want
@@ -645,6 +684,13 @@ local function Important(key)
 end
 CellEnter = function(cell)
     st.hover = cell
+    local P = ns.DeathPreviewView
+    if P and cell.state == "rip" and cell.died and st.scene then
+        Kit.Tip.Hide()
+        if not P.Showing(cell, cell.name, cell.died) then P.Show(cell, st.scene.fight, cell.name, cell.died, true, true) end
+        return
+    end
+    if P then P.Leave(cell) end
     local R = st.R
     local u = R and cell.k and R.per[cell.k]
     local t = st.t

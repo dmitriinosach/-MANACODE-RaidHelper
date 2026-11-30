@@ -23,6 +23,16 @@ ns.pullTimer = {
     breaks = { ["Перерыв!"] = true, ["Перерыв"] = true, ["Break time!"] = true, ["Break"] = true },
     clockMax = 3600,
 }
+ns.autoPull = {
+    { id = "saurfang", sec = 100, say = "Все павшие воины Орды, все дохлые псы Альянса" },
+    { id = "saurfang", sec = 100, say = "For every Horde soldier that you killed" },
+    { id = "saurfang", sec = 100, say = "Por cada soldado de la Horda que matasteis" },
+    { id = "saurfang", sec = 99, say = "Кор'крон, выдвигайтесь!" },
+    { id = "saurfang", sec = 99, say = "Kor'kron, move out!" },
+    { id = "lk", sec = 53, say = "Неужели прибыли наконец хваленые силы Света?" },
+    { id = "lk", sec = 53, say = "So the Light's vaunted justice has finally arrived?" },
+    { id = "lk", sec = 53, say = "por fin ha llegado la elogiada justicia de la Luz?" },
+}
 ns.pullWho = {
     period = 0.25,
     delay = 0.3,
