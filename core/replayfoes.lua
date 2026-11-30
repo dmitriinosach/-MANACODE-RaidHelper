@@ -9,6 +9,7 @@ local F_HOSTILE = 0x40
 local MERGE = 0.4
 local LIFE = 2.5
 local LIMIT = 60000
+local SMALL = 2000
 local TIP = 20
 local CAP = 24
 local CAST_MAX = 10
@@ -16,7 +17,7 @@ local CAST_GUESS = 2
 local CAST_LIMIT = 2000
 local SPAWN_JOIN = 1
 local SPAWN_LIMIT = 400
-local FO = { MERGE = MERGE, LIFE = LIFE, TIP = TIP, CAP = CAP, LIMIT = LIMIT }
+local FO = { MERGE = MERGE, LIFE = LIFE, TIP = TIP, CAP = CAP, LIMIT = LIMIT, SMALL = SMALL }
 ns.ReplayFoes = FO
 local DMG = { SWING_DAMAGE = true, SPELL_DAMAGE = true, SPELL_PERIODIC_DAMAGE = true, RANGE_DAMAGE = true }
 local HEAL = { SPELL_HEAL = true, SPELL_PERIODIC_HEAL = true }
@@ -84,26 +85,34 @@ function FO.Seen(c, ts, guid, key)
     if n >= SPAWN_LIMIT then return end
     T[n + 1], c.spI[n + 1], c.spN[n + 1] = ts, c.adds[key], 1
 end
-local function Feed(map, k, ts, a, id)
+local function Feed(map, k, ts, a, id, kind)
     local l = map[k]
     if not l then
-        l = { T = {}, A = {}, I = {}, M = {}, i = 1 }
+        l = { T = {}, A = {}, P = {}, W = {}, I = {}, M = {}, IP = {}, MP = {}, MW = {}, i = 1 }
         map[k] = l
     end
     local n = #l.T
-    if n > 0 and ts - l.T[n] <= MERGE then
-        l.A[n] = l.A[n] + a
-        if a > l.M[n] then l.I[n], l.M[n] = id, a end
-        return
+    if not (n > 0 and ts - l.T[n] <= MERGE) then
+        n = n + 1
+        l.T[n], l.A[n], l.P[n], l.W[n], l.I[n], l.M[n], l.IP[n], l.MP[n], l.MW[n] = ts, 0, 0, 0, 0, 0, 0, 0, 0
     end
-    l.T[n + 1], l.A[n + 1], l.I[n + 1], l.M[n + 1] = ts, a, id, a
+    l.A[n] = l.A[n] + a
+    if kind == 1 then
+        l.P[n] = l.P[n] + a
+        if a > l.MP[n] then l.IP[n], l.MP[n] = id, a end
+    elseif kind == 2 then
+        l.W[n] = l.W[n] + a
+        if a > l.MW[n] then l.MW[n] = a end
+    elseif a > l.M[n] then
+        l.I[n], l.M[n] = id, a
+    end
 end
 function FO.Event(c, ts, sub, src, dstGUID, dst, dstFlags, a1, a4, a5, dstKey)
     if HEAL[sub] then
         local k = dst and c.names[dst]
         if not k then return end
         local a = (tonumber(a4) or 0) - (tonumber(a5) or 0)
-        if a > 0 then Feed(c.heal, k, ts, a, tonumber(a1) or 0) end
+        if a > 0 then Feed(c.heal, k, ts, a, tonumber(a1) or 0, sub == "SPELL_PERIODIC_HEAL" and 1 or 0) end
         return
     end
     local swing = sub == "SWING_DAMAGE"
@@ -111,7 +120,7 @@ function FO.Event(c, ts, sub, src, dstGUID, dst, dstFlags, a1, a4, a5, dstKey)
     if a <= 0 then return end
     local k = dst and c.names[dst]
     if k then
-        Feed(c.dmg, k, ts, a, swing and 0 or (tonumber(a1) or 0))
+        Feed(c.dmg, k, ts, a, swing and 0 or (tonumber(a1) or 0), swing and 2 or sub == "SPELL_PERIODIC_DAMAGE" and 1 or 0)
         return
     end
     if not dstGUID or c.n >= LIMIT or not dstFlags or band(dstFlags, F_HOSTILE) == 0
@@ -138,14 +147,25 @@ function FO.Done(c, L)
     L.foes = out
     return out
 end
-function FO.Feed(D, k, heal, t, cap, outT, outA, outI)
+function FO.Feed(D, k, heal, t, cap, outT, outA, outI, flt)
     local l = D and (heal and D.heal or D.dmg)[k]
     local i = l and FO.Seek(l, t) or 0
     local n = 0
+    local dot, white, small = flt and flt.dot, flt and flt.white, flt and flt.small or 0
     while i > 0 and n < cap and t - l.T[i] < LIFE do
-        n = n + 1
-        outT[n], outA[n] = l.T[i], l.A[i]
-        if outI then outI[n] = l.I[i] end
+        local a = l.A[i]
+        if dot then a = a - l.P[i] end
+        if white then a = a - l.W[i] end
+        if a > 0.5 and a >= small then
+            n = n + 1
+            outT[n], outA[n] = l.T[i], a
+            if outI then
+                local id, top = l.I[i], l.M[i]
+                if not dot and l.MP[i] > top then id, top = l.IP[i], l.MP[i] end
+                if not white and l.MW[i] > top then id = 0 end
+                outI[n] = id
+            end
+        end
         i = i - 1
     end
     return n
@@ -268,6 +288,11 @@ function FO.Live(scene, t, out)
             local hp = Layers.AddHp(a, t)
             if not hp or hp > 0 then Put(out, "add", a, hp and min(1, hp) or nil) end
         end
+    end
+    local tombs = L.tombs
+    for i = 1, tombs and #tombs or 0 do
+        local tb = tombs[i]
+        if tb.from <= t and tb.to > t then Put(out, "tomb", tb, select(2, ns.ReplayTomb.Hp(tb, t))) end
     end
     for i = out.n + 1, #out.ref do out.kind[i], out.ref[i], out.hp[i] = nil, nil, nil end
     return out.n

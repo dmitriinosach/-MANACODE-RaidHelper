@@ -48,11 +48,32 @@ end
 local function CatcherHide()
     if st.quiet then return end
     local run = st.run
-    if run and run.focus and st.ui.frame:IsShown() and st.clear then st.clear() end
+    if run and (run.focus or st.foe) and st.ui.frame:IsShown() and st.clear then st.clear() end
 end
 local function WindowShow()
     local run = st.run
-    if run and run.focus and st.catcher then st.catcher:Show() end
+    if run and (run.focus or st.foe) and st.catcher then st.catcher:Show() end
+end
+local function FoeRelease()
+    if st.foeFig then st.foeFig.pin:Hide() end
+    st.foeFig = nil
+end
+local function FoePos(scene, t)
+    local a = st.foe.add
+    if a then
+        if not (a.from <= t and (a.to or 0) > t) then return nil, 0 end
+        local x, y = ns.ReplayLayersView.AddPos(scene, a, t)
+        if x < 0 then return nil, 0 end
+        return x, y
+    end
+    local s = scene.bossState
+    if not (s and s.vis) then return nil, 0 end
+    return s.x, s.y
+end
+local function FoeFig()
+    local foe = st.foe
+    if foe.add then return ns.ReplayIsoFigs.AddFig(foe.add) end
+    return st.figs[#foe.scene.tracks + 1]
 end
 local function WindowHide()
     st.quiet = true
@@ -92,25 +113,80 @@ function Follow.Apply()
     if fig and st.fig ~= fig then Grab(fig) end
     st.fig, st.k = fig, k
     if ns.ReplayFeed.SetFocus then ns.ReplayFeed.SetFocus(run.focus) end
+    if st.foe and (run.focus or st.foe.scene ~= scene) then Follow.Drop() end
+    if st.foe then ns.ReplayIsoBuild.ShowFocus(st.foe.name) end
     st.quiet = true
-    if run.focus and st.ui.frame:IsShown() then st.catcher:Show() else st.catcher:Hide() end
+    if (run.focus or st.foe) and st.ui.frame:IsShown() then st.catcher:Show() else st.catcher:Hide() end
     st.quiet = false
+end
+function Follow.Drop()
+    FoeRelease()
+    st.foe = nil
+end
+function Follow.PickFoe(kind, ref, name)
+    local run = st.run
+    local scene = run and run.scene
+    if not (scene and ref and st.clear) then return nil end
+    st.clear()
+    local add = kind == "add" and ref or nil
+    local bodies = kind == "body" and scene.layers and scene.layers.bodies
+    for i = 1, bodies and #bodies or 0 do
+        if bodies[i].guid == ref.guid then add = bodies[i] end
+    end
+    st.foe = { kind = kind, ref = ref, add = add, name = name, scene = scene }
+    Follow.Apply()
+    return add
+end
+function Follow.ToggleBoss()
+    local run = st.run
+    local scene = run and run.scene
+    local s = scene and scene.bossState
+    if not s then return false end
+    if Follow.IsFoe(s) then
+        Follow.ClearFoe()
+        return false
+    end
+    Follow.PickFoe("boss", s, scene.bossName or ns.EncName(scene.fight.boss))
+    return st.foe ~= nil
+end
+function Follow.ClearFoe()
+    if st.foe and st.clear then st.clear() end
+end
+function Follow.IsFoe(ref)
+    return ref ~= nil and st.foe ~= nil and st.foe.ref == ref
+end
+function Follow.Label()
+    return st.foe and st.foe.name or ns.ReplayLayersView.FocusName()
 end
 function Follow.Step(elapsed)
     local run, cam = st.run, st.cam
-    if not (st.k and run.scene and Follow.On()) or run.drag == "RightButton" then return end
-    local s = run.scene.states[st.k]
-    if not (s and s.vis) then return end
+    if not (run and run.scene and Follow.On()) or run.drag == "RightButton" then return end
+    local x, y
+    if st.foe then
+        x, y = FoePos(run.scene, run.t)
+    elseif st.k then
+        local s = run.scene.states[st.k]
+        if s and s.vis then x, y = s.x, s.y end
+    end
+    if not x then return end
     local ux, uy, k = Replay.Unproject(cam, 0, 0)
     if k <= 0 then ux, uy = cam.cx, cam.cy end
-    local dx, dy = s.x - ux, s.y - uy
+    local dx, dy = x - ux, y - uy
     if dx * dx + dy * dy < FOLLOW_EPS * FOLLOW_EPS then return end
     local a = 1 - exp(-FOLLOW_RATE * max(0, elapsed))
     cam.cx, cam.cy = cam.cx + dx * a, cam.cy + dy * a
     run.camDirty = true
 end
 function Follow.Place(elapsed)
-    local fig, run, ui = st.fig, st.run, st.ui
+    local fig = st.fig
+    if st.foe then
+        fig = FoeFig()
+        if fig ~= st.foeFig then
+            FoeRelease()
+            st.foeFig = fig
+        end
+        if fig then fig.pin:Show() end
+    end
     if not fig then return end
     if not fig.shown then return end
     st.phase = (st.phase + max(0, elapsed) * PULSE_HZ) % 1
@@ -150,6 +226,14 @@ function Follow.Probe()
     if s and s.vis then
         local sx, sy = Replay.Project(cam, s.x, s.y)
         out.dist = sqrt(sx * sx + sy * sy)
+    end
+    if st.foe then
+        out.foe, out.foeKind, out.foeFig = st.foe.name, st.foe.kind, st.foeFig
+        local x, y = FoePos(run.scene, run.t)
+        if x then
+            local sx, sy = Replay.Project(cam, x, y)
+            out.dist = sqrt(sx * sx + sy * sy)
+        end
     end
     if st.fig then
         out.fx, out.fy, out.scale = floor(st.fig.sx + 0.5), floor(st.fig.sy + 0.5), st.fig.scale

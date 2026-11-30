@@ -413,6 +413,13 @@ function IsoFigs.Bind(s)
     ui, run, cam = s.ui, s.run, s.cam
     FloorView.Bind(run)
 end
+function IsoFigs.AddFig(a)
+    for j = 1, #afigs do
+        local fig = afigs[j]
+        if fig.ccAdd == a and fig.shown then return fig end
+    end
+    return nil
+end
 IsoFigs.figs = figs
 IsoFigs.afigs = afigs
 IsoFigs.order = order

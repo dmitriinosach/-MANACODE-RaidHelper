@@ -692,6 +692,10 @@ local function PlaceCones(scene, cam, t)
     used.cone = n
     stats.cones = n
 end
+function V.AddPos(scene, a, t)
+    if a.chaseK and t < a.chaseTo then return Replay.PosAtTime(scene.tracks[a.chaseK], t) end
+    return Replay.PosHold(a, t, Q.ADD_HOLD)
+end
 local ccTop = {}
 function V.Adds(scene, t, out)
     local list = scene.layers.adds
@@ -1086,12 +1090,20 @@ local function ThreatRow(scene, t, guid)
         local mob = m.mobs[i]
         if mob.boss and (not guid or mob.guid == guid) then
             local r = ns.Threat.RowAt(mob, t)
-            if r then return r end
+            if r then return r, mob end
         end
     end
     return nil
 end
 V.ThreatRow = ThreatRow
+function V.MobRow(scene, t, guid)
+    if not guid then return nil end
+    if scene.thr == nil then ThreatRow(scene, t) end
+    local m = scene.thr
+    local mob = m and m.by[guid]
+    if not mob then return nil end
+    return ns.Threat.RowAt(mob, t), mob
+end
 local function AggroLine(line, head, bf, fig, aw, ahw)
     local dx, dy = fig.sx - bf.sx, fig.sy - bf.sy
     local d = sqrt(dx * dx + dy * dy)

@@ -16,6 +16,7 @@ local GAP = 2
 local MK = 14
 local MK_ICON = 0.66
 local MK_RING = 1.25
+local FOE_K = 1.45
 local tip = { i = -1, sec = -1, dead = false, rule = false }
 local HOLD = 5
 local function TombOf(scene, fig, k, t, hold)
@@ -81,10 +82,37 @@ local function ShowMark(fig, on)
         fig.tbMkRim:Hide()
     end
 end
+local function FoeRing(fig, on)
+    if on and not fig.tbRing then
+        local r = fig:CreateTexture(nil, "BORDER")
+        r:SetTexture(RING)
+        Kit.Tint(r, "sem.rep.foeHp")
+        r:Hide()
+        fig.tbRing = r
+    end
+    local ring = fig.tbRing
+    if not ring then return end
+    if on then
+        local d = (fig.uw or 0) * FOE_K
+        local h = d * (fig.flat or 1)
+        local key = floor(d * 2) + floor(h * 2) * 4096 + floor((fig.hy or 0) * 2 + 8192) * 16777216
+        if fig.tbRingKey ~= key then
+            fig.tbRingKey = key
+            ring:ClearAllPoints()
+            ring:SetWidth(math.max(1, d))
+            ring:SetHeight(math.max(1, h))
+            ring:SetPoint("CENTER", fig, "CENTER", 0, fig.hy or 0)
+        end
+    end
+    if (fig.tbRingOn or false) == on then return end
+    fig.tbRingOn = on
+    if on then ring:Show() else ring:Hide() end
+end
 function V.Want(scene, fig, k, t)
     if k == 1 then V.stats.shown = 0 end
     local L = scene.layers
     local tb = L and L.tombOf and TombOf(scene, fig, k, t)
+    FoeRing(fig, tb ~= nil)
     local carrier = not tb and L and L.carryOf and ns.ReplayLayers.CarriedBy(L, k, t)
     if not (tb or carrier) then return false end
     if not fig.tbBg then Build(fig) end
@@ -237,8 +265,16 @@ function V.Hover(scene, fig, k, t)
     Kit.Tip.ShowRight(fig, tip.lines)
     return true
 end
+function V.Cell(scene, tb)
+    local def = ns.replayTomb and ns.replayTomb[scene.fight.boss]
+    return tb.who and format(T("rep.foe.tomb"), tb.who) or tb.name, def and def.aura[1] or nil
+end
+function V.Key(tb, t)
+    return ns.ReplayTomb.Index(tb, t) * 4096 + floor(t - tb.from)
+end
 function V.Probe(fig)
-    return { pct = fig and fig.tbOn and fig.tbTxt or nil, barW = fig and fig.tbOn and fig.tbBarW or nil,
+    return { ring = fig and fig.tbRingOn or false,
+             pct = fig and fig.tbOn and fig.tbTxt or nil, barW = fig and fig.tbOn and fig.tbBarW or nil,
              fillW = fig and fig.tbOn and fig.tbFillW or nil, y = fig and fig.tbOn and fig.tbY or nil,
              shown = V.stats.shown, lines = tip.lines, owner = tip.fig }
 end

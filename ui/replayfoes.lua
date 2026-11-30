@@ -14,6 +14,8 @@ local MARGIN = 6
 local BAR_MIN = 9
 local MAX_CELLS = 16
 local CAST_GAP = 2
+local THR_ROWS = 3
+local THR_PCT_W = 34
 local FEED_LINES = 4
 local FEED_GAP = 4
 local FEED_RISE = 14
@@ -61,13 +63,28 @@ function V.InfoOn()
     if v == "ctrl" then return IsControlKeyDown() and true or false end
     return IsShiftKeyDown() and true or false
 end
+local SKIP = { dot = "noDot", white = "noWhite", small = "noSmall" }
+local flt = { dot = false, white = false, small = 0 }
+function V.Skip(key)
+    return SKIP[key] ~= nil and Saved()[SKIP[key]] == true
+end
+function V.SetSkip(key, on)
+    if not SKIP[key] then return end
+    Saved()[SKIP[key]] = on and true or nil
+    if ns.ReplayIso.Wake then ns.ReplayIso.Wake() end
+end
+function V.Filter()
+    local s = Saved()
+    flt.dot, flt.white, flt.small = s.noDot == true, s.noWhite == true, s.noSmall == true and FO.SMALL or 0
+    return flt
+end
 function V.SetOpt(key, on)
     if on then Saved()[key] = nil else Saved()[key] = false end
     if key == "bar" then Layout() end
     if key == "flow" and not on then
         for i = 1, #st.flows do HideFlow(st.flows[i]) end
     end
-    for i = 1, #st.cells do st.cells[i].key = nil end
+    for i = 1, #st.cells do st.cells[i].key, st.cells[i].thRow = nil, false end
     if ns.ReplayIso.Wake then ns.ReplayIso.Wake() end
 end
 local function Metrics()
@@ -131,6 +148,24 @@ local function PlaceCell(cell)
     cell.cbTime:SetPoint("RIGHT", cell.cbBg, "RIGHT", -2, 0)
     cell.cbW = m.w - m.cast - 1
     cell.cbId, cell.cbQ, cell.cbT = nil, nil, nil
+    local ty = cy - m.cast - CAST_GAP
+    local pw = ceil(THR_PCT_W * max(1, Kit.Grow().wk))
+    cell.thBg:ClearAllPoints()
+    cell.thBg:SetPoint("TOPLEFT", cell, "TOPLEFT", 0, ty)
+    cell.thBg:SetWidth(m.w)
+    for i = 1, THR_ROWS do
+        local y = ty - 1 - (i - 1) * m.nick
+        local a, b = cell.thN[i], cell.thP[i]
+        a:ClearAllPoints()
+        a:SetPoint("TOPLEFT", cell, "TOPLEFT", INNER, y)
+        a:SetWidth(m.w - pw - INNER * 3)
+        a:SetHeight(m.nick)
+        b:ClearAllPoints()
+        b:SetPoint("TOPRIGHT", cell, "TOPRIGHT", -INNER, y)
+        b:SetWidth(pw)
+        b:SetHeight(m.nick)
+    end
+    cell.thRow = false
 end
 local CellEnter
 local function NewCell(parent)
@@ -169,6 +204,21 @@ local function NewCell(parent)
     c.cbTime = Kit.Str(c, "GameFontHighlightSmall")
     Kit.Text(c.cbTime, "sem.rep.castText")
     for _, r in ipairs({ c.cbBg, c.cbFill, c.cbIcon, c.cbName, c.cbTime }) do r:Hide() end
+    c.thBg = c:CreateTexture(nil, "BORDER")
+    c.thBg:SetTexture(WHITE)
+    Kit.Tint(c.thBg, "sem.rep.thrBg")
+    c.thBg:Hide()
+    c.thN, c.thP = {}, {}
+    for i = 1, THR_ROWS do
+        local a = Kit.Str(c, "GameFontHighlightSmall")
+        a:SetJustifyH("LEFT")
+        a:SetWordWrap(false)
+        a:Hide()
+        local b = Kit.Str(c, "GameFontHighlightSmall")
+        b:SetJustifyH("RIGHT")
+        b:Hide()
+        c.thN[i], c.thP[i] = a, b
+    end
     c.auras, c.ids = {}, {}
     for i = 1, AURA do
         local a = c:CreateTexture(nil, "OVERLAY")
@@ -178,7 +228,14 @@ local function NewCell(parent)
     end
     c:EnableMouse(true)
     c:SetScript("OnClick", function(self)
-        if self.kind and self.kind ~= "add" then ns.ReplayThreatView.Select(not ns.ReplayThreatView.Selected()) end
+        if not self.kind or self.kind == "tomb" then return end
+        local F, TV = ns.ReplayFollow, ns.ReplayThreatView
+        if F.IsFoe(self.ref) then
+            F.ClearFoe()
+            TV.Select(false)
+            return
+        end
+        TV.Select(true, F.PickFoe(self.kind, self.ref, self.nick:GetText() or "?"))
     end)
     c:SetScript("OnEnter", function(self) CellEnter(self) end)
     c:SetScript("OnLeave", function(self)
@@ -196,7 +253,7 @@ local function SetHeight(h)
     if st.h == h then return end
     st.h = h
     local IB = ns.ReplayIsoBuild
-    if IB and IB.ShowFocus then IB.ShowFocus(ns.ReplayLayersView.FocusName()) end
+    if IB and IB.ShowFocus then IB.ShowFocus(ns.ReplayFollow.Label()) end
 end
 Layout = function()
     local strip = st.strip
@@ -233,7 +290,9 @@ V.Layout = Layout
 local function Face(cell, kind, ref)
     local tex = cell.icon
     local icon
-    if kind == "add" then
+    if kind == "tomb" then
+        icon = select(2, ns.ReplayTombView.Cell(st.scene, ref)) or ns.replayData.addDefault
+    elseif kind == "add" then
         icon = ref.icon
     else
         icon = kind == "body" and ref.npc and ns.npcPortraits and ns.npcPortraits[ref.npc] or nil
@@ -258,6 +317,7 @@ end
 local function NameOf(kind, ref)
     if kind == "add" then return ref.name or "?" end
     local scene = st.scene
+    if kind == "tomb" then return (ns.ReplayTombView.Cell(scene, ref)) end
     local D = st.D
     local n = kind == "body" and D and D.name[ref.guid]
     return n or scene.bossName or ns.EncName(scene.fight.boss)
@@ -304,7 +364,7 @@ local function AurasOf(kind, ref, t)
                 auraIds[n] = list[ref.ccS[i]].icon
             end
         end
-    elseif Layers.Rage(st.scene.layers, t) then
+    elseif kind ~= "tomb" and Layers.Rage(st.scene.layers, t) then
         local rage = ns.replayData.rage
         if rage and rage[1] then
             n = 1
@@ -335,7 +395,7 @@ local function SetAuras(cell, kind, ref, t)
 end
 local function GuidsOf(D, kind, ref)
     local n = 0
-    if kind == "add" or kind == "body" then
+    if kind == "add" or kind == "body" or kind == "tomb" then
         if ref and ref.guid then
             n = 1
             guids[1] = ref.guid
@@ -377,17 +437,31 @@ function V.HitLines(scene, kind, ref, t, lines)
     end
     return key
 end
+local function ThreatOf(scene, kind, ref, t)
+    local LV = ns.ReplayLayersView
+    if not (kind and LV.ThreatRow) then return nil end
+    if kind == "add" then return LV.MobRow(scene, t, ref and ref.guid) end
+    return LV.ThreatRow(scene, t, kind == "body" and ref and ref.guid or nil)
+end
 local function ShowTip(cell, key)
     local scene, kind, ref = st.scene, cell.kind, cell.ref
     if not (scene and kind) then return end
     local t = st.t
+    if kind == "tomb" then
+        cell.key = key or ns.ReplayTombView.Key(ref, t) * 101 + (cell.hpQ or 0)
+        st.tipOn = true
+        Kit.Tip.Show(cell, ns.ReplayTombView.Lines(scene, ref, t))
+        return
+    end
     local lines = { { kind = "head", left = cell.nick:GetText() or "", right = cell.hpQ and (cell.hpQ .. "%") or nil } }
     if kind == "add" and ns.ReplayCcView.CcRows then ns.ReplayCcView.CcRows(scene, ref, t, lines) end
     local k = V.HitLines(scene, kind, ref, t, lines)
-    local r = kind ~= "add" and ns.ReplayLayersView.ThreatRow
-        and ns.ReplayLayersView.ThreatRow(scene, t, kind == "body" and ref and ref.guid or nil)
+    local r, mob = ThreatOf(scene, kind, ref, t)
     if r and r.top and #r.top > 0 then
-        lines[#lines + 1] = { kind = "text", left = ns.T("iso.thr.title") }
+        lines[#lines + 1] = { kind = "text", left = kind == "add" and format(ns.T("iso.thr.mob"), ref.name or "?")
+            or ns.T("iso.thr.title") }
+        local p = ns.ReplayThreatView.PullAt(mob, t)
+        if p then lines[#lines + 1] = { kind = "text", left = ns.ReplayThreatView.PullText(p), tone = "warn" } end
         for i = 1, min(5, #r.top) do
             local e = r.top[i]
             lines[#lines + 1] = { kind = "row", left = (e.name == r.who and ns.T("iso.thr.holds") .. " " or "")
@@ -404,6 +478,7 @@ CellEnter = function(cell)
     if V.InfoOn() then ShowTip(cell, TipKey(cell, st.t)) end
 end
 TipKey = function(cell, t)
+    if cell.kind == "tomb" then return ns.ReplayTombView.Key(cell.ref, t) * 101 + (cell.hpQ or 0) end
     local key = 0
     local D = st.D
     if D and V.Opt("hits") then
@@ -420,10 +495,8 @@ TipKey = function(cell, t)
             if F[i] <= t and T[i] > t then key = key * 31 % 1000003 + i end
         end
     end
-    if cell.kind ~= "add" and ns.ReplayLayersView.ThreatRow then
-        local r = ns.ReplayLayersView.ThreatRow(st.scene, t, cell.kind == "body" and cell.ref and cell.ref.guid or nil)
-        if r then key = key + floor((r.t or 0) * 10) end
-    end
+    local r = ThreatOf(st.scene, cell.kind, cell.ref, t)
+    if r then key = key + floor((r.t or 0) * 10) end
     return key * 101 + (cell.hpQ or 0)
 end
 local function ShowCast(cell, on)
@@ -468,6 +541,36 @@ local function SetCast(cell, kind, ref, t)
     end
     ShowCast(cell, true)
 end
+local function SetThreat(cell, kind, ref, t)
+    local r = V.Opt("thr") and kind ~= "tomb" and ThreatOf(st.scene, kind, ref, t) or nil
+    if cell.thRow == r then return cell.thNum or 0 end
+    cell.thRow = r
+    local top = r and r.top
+    local n = top and min(THR_ROWS, #top) or 0
+    local TV = ns.ReplayThreatView
+    for i = 1, THR_ROWS do
+        local a, b = cell.thN[i], cell.thP[i]
+        if i <= n then
+            local e = top[i]
+            a:SetText(ns.ReplayWho.Name(e.name))
+            b:SetText(format("%d%%", floor(e.scaled + 0.5)))
+            Kit.Text(b, TV.PctTone(e.scaled, e.name == r.who))
+            a:Show()
+            b:Show()
+        else
+            a:Hide()
+            b:Hide()
+        end
+    end
+    if n > 0 then
+        cell.thBg:SetHeight(n * m.nick + 2)
+        cell.thBg:Show()
+    else
+        cell.thBg:Hide()
+    end
+    cell.thNum = n
+    return n
+end
 local function PlaceStrip(t)
     local scene = st.scene
     local n = V.Opt("bar") and FO.Live(scene, t, live) or 0
@@ -477,6 +580,7 @@ local function PlaceStrip(t)
         more = more + n - cap + 1
         n = cap - 1
     end
+    local thr = 0
     for i = 1, n do
         local cell = st.cells[i]
         local kind, ref = live.kind[i], live.ref[i]
@@ -490,11 +594,17 @@ local function PlaceStrip(t)
         SetHp(cell, hp, est)
         SetAuras(cell, kind, ref, t)
         SetCast(cell, kind, ref, t)
+        thr = max(thr, SetThreat(cell, kind, ref, t))
+        local foe = ns.ReplayFollow.IsFoe(ref)
+        if (cell.foeOn or false) ~= foe then
+            cell.foeOn = foe
+            Kit.Paint(cell.edge, foe and "sem.rep.focus" or "sem.rep.raidEdge")
+        end
     end
     for i = n + 1, st.used do
         local cell = st.cells[i]
         if cell.ref then
-            cell.ref, cell.kind = nil, nil
+            cell.ref, cell.kind, cell.thRow = nil, nil, false
             ShowCast(cell, false)
             cell:Hide()
             if st.hover == cell then
@@ -513,7 +623,8 @@ local function PlaceStrip(t)
     else
         fs:Hide()
     end
-    SetHeight((n > 0 or more > 0) and (m.h + CAST_GAP + m.cast + MARGIN) or 0)
+    local thrH = thr > 0 and CAST_GAP + thr * m.nick + 2 or 0
+    SetHeight((n > 0 or more > 0) and (m.h + CAST_GAP + m.cast + thrH + MARGIN) or 0)
     local h = st.hover
     if h and h.ref and h:IsVisible() then
         if V.InfoOn() then
@@ -572,8 +683,9 @@ local function PlaceFlow(f, k, fig, t)
     local base = -fig.sy + (fig.hy or 0) - half * (fig.flat or 1)
     local lineH = feedSize + 2
     local iconW = feedSize + 1
+    local filter = V.Filter()
     for s = 1, 2 do
-        local n = FO.Feed(st.D, k, s == 2, t, FEED_LINES, feedT, feedA, feedI)
+        local n = FO.Feed(st.D, k, s == 2, t, FEED_LINES, feedT, feedA, feedI, filter)
         local x = fig.sx + (s == 1 and -(half + FEED_GAP) or (half + FEED_GAP))
         local y = base
         local ceilY = base + 2 * half * (fig.flat or 1)

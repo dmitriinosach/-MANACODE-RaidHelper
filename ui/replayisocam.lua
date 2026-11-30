@@ -428,8 +428,10 @@ local function ViewUp()
             ns.ReplayThreatView.Select(false)
             SetFocus(fig.name)
             Tour.Note("pick")
+        elseif fig then
+            ns.ReplayThreatView.Select(ns.ReplayFollow.ToggleBoss())
         else
-            ns.ReplayThreatView.Select(fig ~= nil and fig.isBoss)
+            ns.ReplayThreatView.Select(false)
             SetFocus(nil)
         end
     elseif run.drag == "LeftButton" then

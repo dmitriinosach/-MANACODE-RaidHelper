@@ -35,8 +35,8 @@ end
 local function Tomb(c, guid, name, ts)
     local tb = c.tombs[guid]
     if tb then return tb end
-    tb = { guid = guid, name = name or "", first = ts, from = ts, to = ts, max = 0, n = 0, t = {}, src = {}, id = {},
-           eff = {}, cum = {}, per = {}, bst = {}, how = {} }
+    tb = { tomb = true, guid = guid, name = name or "", first = ts, from = ts, to = ts, max = 0, n = 0, t = {}, src = {},
+           id = {}, eff = {}, cum = {}, per = {}, bst = {}, how = {} }
     c.tombs[guid] = tb
     c.order[#c.order + 1] = tb
     return tb

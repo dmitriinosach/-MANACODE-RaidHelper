@@ -35,7 +35,7 @@ local view
 local hw, hh = 0, 0
 local ICON_TC = { 0.07, 0.07, 0.07, 0.93, 0.93, 0.07, 0.93, 0.93 }
 local st = { focus = nil, data = nil, boss = false, bossK = 1 }
-local probe = { arrows = 0, heal = 0, boss = 0, icons = 0, toBoss = 0, toAdd = 0, short = 0, off = 0 }
+local probe = { arrows = 0, heal = 0, boss = 0, icons = 0, toBoss = 0, toAdd = 0, toTomb = 0, short = 0, off = 0 }
 local iconOf = {}
 local Tex = RD.Tex
 function V.Build(v, layer, over)
@@ -139,6 +139,10 @@ local function Target(scene, cam, tg, t)
         local s = tg == 0 and scene.bossState or scene.states[tg]
         if not (s and s.vis) or s.dead then return 0, 0, false end
         x, y = s.x, s.y
+    elseif tg.tomb then
+        local s = scene.states[tg.k]
+        if tg.from > t or tg.to <= t or not (s and s.vis) or s.dead then return 0, 0, false end
+        x, y = s.x, s.y
     else
         if tg.from > t or tg.to <= t then return 0, 0, false end
         x, y = Replay.PosHold(tg, t, math.huge)
@@ -179,7 +183,7 @@ function V.Place(scene, cam, t)
     hw, hh = cam.w / 2, cam.h / 2
     local focus = st.focus
     probe.short, probe.off = 0, 0
-    local na, ni, nh, nb, nTo, nAdd = 0, 0, 0, 0, 0, 0
+    local na, ni, nh, nb, nTo, nAdd, nTomb = 0, 0, 0, 0, 0, 0, 0
     local lanes = data.lanes
     local focusOn = false
     local UV = ns.ReplayUnitsView
@@ -203,6 +207,7 @@ function V.Place(scene, cam, t)
                         focusHead:SetVertexColor(r, g, b, a)
                         if heal then nh = nh + 1 end
                         if tg == 0 then nTo = nTo + 1 elseif type(tg) == "table" then nAdd = nAdd + 1 end
+                        if type(tg) == "table" and tg.tomb then nTomb = nTomb + 1 end
                     end
                 elseif okB and kA > 0 then
                     local ok, mx, my = V.Arrow(shafts[na + 1], heads[na + 1], ax, ay, bx, by,
@@ -215,6 +220,7 @@ function V.Place(scene, cam, t)
                         heads[na]:SetVertexColor(r, g, b, a)
                         if heal then nh = nh + 1 end
                         if tg == 0 then nTo = nTo + 1 elseif type(tg) == "table" then nAdd = nAdd + 1 end
+                        if type(tg) == "table" and tg.tomb then nTomb = nTomb + 1 end
                     end
                 end
             end
@@ -279,6 +285,7 @@ function V.Place(scene, cam, t)
     end
     probe.arrows, probe.heal, probe.boss, probe.icons, probe.toBoss, probe.toAdd = na + (focusOn and 1 or 0), nh, nb, ni,
         nTo, nAdd
+    probe.toTomb = nTomb
 end
 function V.Probe()
     return probe

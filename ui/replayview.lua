@@ -196,12 +196,15 @@ function View.Refresh()
     st.split:SetChecked(ns.ReplayFigs.SplitOn())
     st.follow:SetChecked(ns.ReplayFollow.On())
     st.floorAll:SetChecked(ns.ReplayFloorView.On())
+    st.castName:SetChecked(ns.ReplayUnitsView.CastName())
     Mark(st.rows.casts, ns.ReplayUnitsView.CastsAll() and "all" or "focus")
     Mark(st.rows.castview, ns.ReplayUnitsView.CastRing() and "ring" or "bar")
     if st.rows.foemod then Mark(st.rows.foemod, ns.ReplayFoesView.Mod()) end
     st.size:SetValue((ns.ReplayUnitsView.Size()))
     local foes = st.rows.foes
     for i = 1, foes and #foes.btns or 0 do foes.btns[i]:SetActive(ns.ReplayFoesView.Opt(foes.btns[i].key)) end
+    local feed = st.rows.feed
+    for i = 1, feed and #feed.btns or 0 do feed.btns[i]:SetActive(ns.ReplayFoesView.Skip(feed.btns[i].key)) end
 end
 local function Pick(key, opt)
     local api = st.api
@@ -223,6 +226,8 @@ local function Pick(key, opt)
         ns.ReplayFoesView.SetMod(opt.key)
     elseif key == "foes" then
         ns.ReplayFoesView.SetOpt(opt.key, not ns.ReplayFoesView.Opt(opt.key))
+    elseif key == "feed" then
+        ns.ReplayFoesView.SetSkip(opt.key, not ns.ReplayFoesView.Skip(opt.key))
     end
     View.Refresh()
 end
@@ -304,7 +309,8 @@ function View.Build(ui, run, api)
     st.size = SizeSlider(menu)
     Row(menu, "world", "iso.view.world", Opts("iso.world.", "iso.tip.world.", { "mine", "both", "phys", "twi" }))
     if ns.ReplayFoesView then
-        Row(menu, "foes", "iso.view.foes", Opts("iso.foes.", "iso.tip.foes.", { "bar", "hits", "flow" }))
+        Row(menu, "foes", "iso.view.foes", Opts("iso.foes.", "iso.tip.foes.", { "bar", "hits", "flow", "thr" }))
+        Row(menu, "feed", "iso.view.feed", Opts("iso.feed.", "iso.tip.feed.", { "dot", "white", "small" }))
         Row(menu, "foemod", "iso.view.foemod", Opts("iso.foemod.", "iso.tip.foemod.", { "always", "alt", "ctrl", "shift" }))
     end
     st.strong = Check(menu, "iso.strong", function(on) api.SetStrong(on) end)
@@ -312,6 +318,7 @@ function View.Build(ui, run, api)
     st.follow = Check(menu, "iso.follow", function(on) ns.ReplayFollow.SetOn(on) end)
     st.split = Check(menu, "iso.split", function(on) ns.ReplayFigs.SetSplit(on) end)
     st.floorAll = Check(menu, "iso.floorall", function(on) ns.ReplayFloorView.SetOn(on) end)
+    st.castName = Check(menu, "iso.castname", function(on) ns.ReplayUnitsView.SetCastName(on) end)
     st.camdef = Wide(menu, "iso.camdefault", function() ns.ReplayIsoCam.DefaultView() end)
     if ns.ThreatView then st.threat = Wide(menu, "iso.threat", ns.ReplayFollow.Threat) end
     st.tour = Wide(menu, "iso.tour", ns.ReplayTour.Start)

@@ -23,6 +23,8 @@ local CB_H = 8
 local CB_TXT_EM = 2
 local CB_ROW_K = 1.15
 local CB_BG_A = 0.35
+local CB_NAME_EM = 9
+local CB_TXT_PAD = 2
 local ZOOM_K = 1.6
 local SIZE_MIN, SIZE_MAX, SIZE_STEP, SIZE_DEFAULT = 80, 160, 10, 100
 local K_Q = 20
@@ -291,6 +293,7 @@ local function PlaceAction(fig, top)
     local icon = h
     local size = Sized(fig.cbTime, TIME_PT, "cbTimeSize", fig)
     local w = max(floor(size * CB_TXT_EM + 2.5), floor((fig.uw or 0) * CB_ROW_K + 0.5) - icon - GAP)
+    if fig.cbNamed then w = max(w, floor(size * CB_NAME_EM + 0.5)) end
     local row = max(h, icon)
     local y = top - row / 2
     if fig.cbY ~= y or fig.cbIconW ~= icon or fig.cbW ~= w then
@@ -299,7 +302,7 @@ local function PlaceAction(fig, top)
         fig.cbBg:SetPoint("CENTER", fig, "CENTER", (icon + GAP) / 2, y)
     end
     if fig.cbW ~= w then
-        fig.cbW, fig.cbQ = w, nil
+        fig.cbW, fig.cbQ, fig.cbNameK = w, nil, nil
         fig.cbBg:SetWidth(w)
         fig.cbTime:SetWidth(w)
     end
@@ -326,14 +329,45 @@ local function PrepTime(fig, left, cut)
         fig.cbTxt = text
     end
 end
+local function PrepBarName(fig)
+    local named = fig.cbNamed == true
+    if named and not fig.cbName then
+        fig.cbName = Label(fig, "LEFT")
+        fig.cbName:SetPoint("LEFT", fig.cbBg, "LEFT", CB_TXT_PAD, 0)
+    end
+    if named then
+        Sized(fig.cbName, TIME_PT, "cbNameSize", fig)
+        if fig.cbNameId ~= fig.cbId then
+            fig.cbNameId = fig.cbId
+            fig.cbName:SetText(ns.SpellName(fig.cbId))
+        end
+    end
+    local k = named and fig.cbW or 0
+    if fig.cbNameK == k then return end
+    fig.cbNameK = k
+    fig.cbTime:ClearAllPoints()
+    if named then
+        local tw = floor((fig.cbTimeSize or TIME_PT) * CB_TXT_EM + 0.5)
+        fig.cbTime:SetWidth(tw)
+        fig.cbTime:SetJustifyH("RIGHT")
+        fig.cbTime:SetPoint("RIGHT", fig.cbBg, "RIGHT", -CB_TXT_PAD, 0)
+        fig.cbName:SetWidth(max(1, fig.cbW - tw - CB_TXT_PAD * 3))
+    else
+        fig.cbTime:SetWidth(fig.cbW)
+        fig.cbTime:SetJustifyH("CENTER")
+        fig.cbTime:SetPoint("CENTER", fig.cbBg, "CENTER", 0, 0)
+    end
+end
 local function PrepAction(fig, id, share, left, token, top, bare)
     EnsureBar(fig)
     fig.cbBare = bare == true
+    fig.cbNamed = not fig.cbBare and V.CastName()
     local bottom = PlaceAction(fig, top)
     if fig.cbId ~= id then
-        fig.cbId = id
+        fig.cbId, fig.cbNameId = id, nil
         Kit.Icon.Spell(fig.cbIcon, id)
     end
+    PrepBarName(fig)
     if fig.cbTok ~= token then
         fig.cbTok = token
         Kit.Tint(fig.cbFill, token)
@@ -358,6 +392,11 @@ local function ShowAction(fig, on)
         fig.cbBarOn = bar
         Vis(fig.cbBg, bar)
         Vis(fig.cbTime, bar)
+    end
+    local nm = bar and fig.cbNamed == true
+    if fig.cbName and (fig.cbNameOn or false) ~= nm then
+        fig.cbNameOn = nm
+        Vis(fig.cbName, nm)
     end
     local side = on and fig.wSide == true
     if (fig.cbSideOn or false) ~= side then
@@ -533,11 +572,15 @@ local function PrepRingText(fig, scene, target, amt, heal, big)
     local asz = Sized(fig.crAmt, big and AMT_PT + 1 or AMT_PT, "crAmtSize", fig)
     local text = name and (mob and name or ns.ReplayWho.Name(name, class)) or nil
     local amount = amt and amt > 0 and ns.Short(amt) or nil
+    local spell = V.CastName() and fig.crId and ns.SpellName(fig.crId) or nil
+    if spell and not fig.crName then fig.crName = Label(fig, "LEFT") end
+    local nsz = spell and Sized(fig.crName, big and RING_FOCUS_TGT_PT or RING_TGT_PT, "crNameS", fig) or 0
     local w = max(Px(BIG_W) * 2, floor((fig.uw or 0) * NICK_FOCUS_W + 0.5))
     if fig.crTgtTxt ~= text or fig.crTgtMob ~= mob or fig.crTgtS ~= size or fig.crAmtTxt ~= amount or fig.crHeal ~= heal
-        or fig.crAmtS ~= asz or fig.crTxtW ~= w then
+        or fig.crAmtS ~= asz or fig.crTxtW ~= w or fig.crNameTxt ~= spell or fig.crNameSz ~= nsz then
         fig.crTgtTxt, fig.crTgtMob, fig.crTgtS, fig.crAmtTxt, fig.crHeal, fig.crAmtS, fig.crTxtW =
             text, mob, size, amount, heal, asz, w
+        fig.crNameTxt, fig.crNameSz = spell, nsz
         Kit.Text(fig.crTgt, mob and "sem.rep.add" or "sem.rep.castText")
         Kit.Text(fig.crAmt, heal and "sem.rep.aimHeal" or "sem.rep.aimHit")
         fig.crTgt:SetWidth(w)
@@ -546,29 +589,51 @@ local function PrepRingText(fig, scene, target, amt, heal, big)
         fig.crAmt:SetText(amount or "")
         fig.crTgtTW = text and min(w, fig.crTgt:GetStringWidth() or w) or 0
         fig.crAmtTW = amount and min(w, fig.crAmt:GetStringWidth() or w) or 0
+        if fig.crName then
+            fig.crName:SetWidth(w)
+            fig.crName:SetText(spell or "")
+        end
+        fig.crNameTW = spell and min(w, fig.crName:GetStringWidth() or w) or 0
         fig.crPos = nil
     end
-    fig.crTextW = max(fig.crTgtTW, fig.crAmtTW)
     local pos = fig.crX + floor(fig.crD / 2 + 0.5) + RING_GAP
     local both = text ~= nil and amount ~= nil
-    local key = (pos * 4096 + fig.crY + 2048) * 2 + (both and 1 or 0)
+    local line2 = text ~= nil or amount ~= nil
+    local key = ((pos * 4096 + fig.crY + 2048) * 2 + (both and 1 or 0)) * 2 + (spell and 1 or 0)
+    if spell then
+        fig.crTextW = max(fig.crNameTW, fig.crTgtTW + (both and RING_GAP + 1 or 0) + fig.crAmtTW)
+        fig.crTH = line2 and nsz or nsz / 2
+    else
+        fig.crTextW = max(fig.crTgtTW, fig.crAmtTW)
+        fig.crTH = both and size or size / 2
+    end
     if fig.crPos ~= key then
         fig.crPos = key
         fig.crTgt:ClearAllPoints()
         fig.crAmt:ClearAllPoints()
-        if both then
+        local h
+        if spell then
+            fig.crName:ClearAllPoints()
+            fig.crName:SetPoint(line2 and "BOTTOMLEFT" or "LEFT", fig, "CENTER", pos, fig.crY)
+            fig.crTgt:SetPoint("TOPLEFT", fig, "CENTER", pos, fig.crY)
+            local ax = both and pos + fig.crTgtTW + RING_GAP + 1 or pos
+            fig.crAmt:SetPoint("LEFT", fig, "CENTER", ax, fig.crY - (text and size or asz) / 2)
+            h = nsz + (line2 and max(text and size or 0, amount and asz or 0) or 0) + PLATE_PAD
+        elseif both then
             fig.crTgt:SetPoint("BOTTOMLEFT", fig, "CENTER", pos, fig.crY)
             fig.crAmt:SetPoint("TOPLEFT", fig, "CENTER", pos, fig.crY)
+            h = size + asz + PLATE_PAD
         else
             fig.crTgt:SetPoint("LEFT", fig, "CENTER", pos, fig.crY)
             fig.crAmt:SetPoint("LEFT", fig, "CENTER", pos, fig.crY)
+            h = (text and size or asz) + PLATE_PAD
         end
         local plate = Plate(fig, "crPlate")
-        local h = (both and size + asz or text and size or asz) + PLATE_PAD
         plate:ClearAllPoints()
         plate:SetWidth(fig.crTextW + PLATE_PAD * 2)
         plate:SetHeight(h)
-        plate:SetPoint("LEFT", fig, "CENTER", pos - PLATE_PAD, fig.crY)
+        plate:SetPoint(spell and line2 and "TOPLEFT" or "LEFT", fig, "CENTER", pos - PLATE_PAD,
+            spell and line2 and fig.crY + nsz + PLATE_PAD / 2 or fig.crY)
     end
 end
 local function ShowRing(fig, on)
@@ -595,7 +660,12 @@ local function ShowRing(fig, on)
         fig.crAmtOn = am
         Vis(fig.crAmt, am)
     end
-    local pl = tg or am
+    local nm = on and fig.crNameTxt ~= nil
+    if fig.crName and (fig.crNameOn or false) ~= nm then
+        fig.crNameOn = nm
+        Vis(fig.crName, nm)
+    end
+    local pl = tg or am or nm
     if fig.crPlate and (fig.crPlateOn or false) ~= pl then
         fig.crPlateOn = pl
         Vis(fig.crPlate, pl)
@@ -722,6 +792,12 @@ function V.CastRing()
 end
 function V.SetCastRing(on)
     Saved().castView = (not on) and "bar" or nil
+end
+function V.CastName()
+    return Saved().castName == true
+end
+function V.SetCastName(on)
+    Saved().castName = on and true or nil
 end
 local function LaneAt(lane, t)
     if not lane then return nil end
@@ -861,7 +937,7 @@ local function Settle(fig, k, part)
         if fig.wRing then
             local r, x, y = (fig.crD or 0) / 2, cx + (fig.crX or 0), cy + (fig.crY or 0)
             local tw = (fig.crTextW or 0) > 0 and RING_GAP + fig.crTextW or 0
-            local th = max(r, (fig.crTgtTxt and fig.crAmtTxt) and (fig.crTgtS or 0) or (fig.crTgtS or 0) / 2)
+            local th = max(r, fig.crTH or 0)
             fig.aCast = Take(k, 3, x - r, x + r + tw, y - th, y + th)
             fig.tipX1, fig.tipX2, fig.tipY1, fig.tipY2, fig.tipId = x - r, x + r, y - r, y + r, fig.crId
             return
@@ -1070,6 +1146,8 @@ function V.Probe(fig)
              target = fig.wTarget and fig.cbTargetText or nil,
              ring = fig.wRing and fig.crTxt or nil, ringTarget = fig.wRing and fig.crTgtTxt or nil,
              ringAmt = fig.wRing and fig.crAmtTxt or nil, aim = fig.wAim and fig.caTxt or nil,
+             ringName = fig.wRing and fig.crNameTxt or nil,
+             name = bar and fig.cbNamed and fig.cbNameOn and fig.cbNameId == fig.cbId and ns.SpellName(fig.cbId) or nil,
              bossCast = fig.bossCast, bossRing = fig.bossCast and fig.crOn and fig.crTxt or nil,
              bossTarget = fig.bossCast and fig.crTgtTxt or nil,
              nick = fig.wNick and fig.nkTxt or nil, nickW = fig.wNick and fig.nkW or nil,

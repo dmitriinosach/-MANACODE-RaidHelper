@@ -216,6 +216,10 @@ end
 function AR.Done(c, L, scene)
     local addBy = {}
     for i = 1, #(L.adds or {}) do addBy[L.adds[i].guid] = L.adds[i] end
+    for i = 1, #(L.tombs or {}) do
+        local tb = L.tombs[i]
+        if tb.k then addBy[tb.guid] = tb end
+    end
     local units = scene.units or {}
     local casts, inst = units.casts or {}, units.inst or {}
     local castTargets, instTargets, castAmt = {}, {}, {}

@@ -186,8 +186,7 @@ local function Tick(self, elapsed)
     if ns.ReplayModeView then ns.ReplayModeView.Alpha(scene, run.t, run.focusA) end
     PlaceFigures(elapsed)
     ns.ReplayUnitsView.Place(scene, run.t, figs, #scene.tracks, cam.zoom / max(1e-6, run.fitZoom), cam, afigs)
-    local TV = ns.ReplayThreatView
-    TV.Place(figs[#scene.tracks + 1], TV.Selected() and LayersView.ThreatRow(scene, run.t) or nil)
+    ns.ReplayThreatView.Frame(scene, run.t, figs[#scene.tracks + 1])
     if ns.ReplayRaidView then ns.ReplayRaidView.Place(run.t) end
     if ns.ReplayFoesView then ns.ReplayFoesView.Place(scene, run.t, figs) end
     if ns.ReplayModeView then ns.ReplayModeView.Place(scene, figs) end
@@ -236,6 +235,7 @@ local function ApplyFocus()
     Follow.Apply()
 end
 local function SetFocus(name)
+    Follow.Drop()
     local scene = run.scene
     if name and scene and not scene.fight.players[name] then name = nil end
     run.focus = name
