@@ -15,6 +15,7 @@ local ICONS = {
     mindps = "Interface\\Icons\\Ability_Warrior_BattleShout",
     mcdamage = "Interface\\Icons\\Spell_Shadow_ShadowWordDominate",
     away = "Interface\\Icons\\Ability_Hunter_RunningShot",
+    waste = "Interface\\AddOns\\" .. ns.ADDON .. "\\art\\waste\\pig",
     manual = "Interface\\Icons\\INV_Misc_Note_02",
 }
 local SYS = {
@@ -33,6 +34,7 @@ local THRESH = {
     mindmg = { { f = "melee", unit = "kdmg", scale = 1000, tip = "sum.tt.needmelee" },
                { f = "ranged", unit = "kdmg", scale = 1000, tip = "sum.tt.needranged" } },
     mcdamage = { { f = "min", unit = "kdmg", scale = 1000 } },
+    waste = { { f = "min", unit = "kdmg", scale = 1000 } },
     away = { { f = "yd", unit = "yd", scale = 1 } },
     tombbreak = { { f = "pts", unit = "pts", scale = 1 } },
 }
@@ -686,6 +688,13 @@ local function Detect(rule, p, s, fight)
         for i = 1, #(p.mcDmg or {}) do
             local e = p.mcDmg[i]
             if e.n > lim then out[#out + 1] = { t = e.t, mcd = e, limit = lim } end
+        end
+    elseif kind == "waste" then
+        local amount, first = 0, nil
+        if ns.Waste then amount, first = ns.Waste.Of(s, p) end
+        local need = Penalties.Threshold(rule) or 0
+        if amount > 0 and amount >= need then
+            out[1] = { t = first and fight.from + first, amount = amount, need = need, waste = true }
         end
     elseif kind == "away" then
         local st = ns.Away and ns.Away.StatOf(s, p)

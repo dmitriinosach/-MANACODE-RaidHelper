@@ -284,9 +284,15 @@ function Tips.Player(p, s)
         NoIdle(out, p.heal, s, true)
         Abilities(out, p.healBy, nil, p.heal, p.abRest)
     else
-        if p.goodDmg then Put(out, "row", T("sum.tt.good"), Rate(p.goodDmg, sec), Short(p.goodDmg)) end
         Put(out, "row", T("sum.tt.dmg"), Rate(p.dmg, sec), Short(p.dmg))
         Put(out, "sub", T("sum.tt.boss"), Rate(p.bossDmg, sec), Short(p.bossDmg))
+        if p.goodDmg then Put(out, "row", T("sum.tt.good"), Rate(p.goodDmg, sec), Short(p.goodDmg)) end
+        local waste = ns.Waste and ns.Waste.Of(s, p) or 0
+        if waste > 0 then
+            Put(out, "row", T("sum.tt.waste"), Rate(waste, sec), Short(waste), "bad")
+            local lost = ns.Waste.LostOf(s, p)
+            Put(out, "row", T("sum.tt.wasteboss"), Rate(lost, sec), Short(lost), "bad")
+        end
         NoIdle(out, p.dmg, s)
         if (p.ride or 0) > 0 then
             Put(out, "sub", format(T("sum.tt.ride"), p.rideName or "?"), Short(p.ride), nil, "dim")
@@ -473,6 +479,18 @@ function Tips.Badge(st, def, fight)
         Put(out, "row", T("sum.uld.fin"), st.fin and tostring(st.fin) or "—")
         return out
     end
+    if kind == "waste" then
+        Head(out, T(def.tip))
+        Put(out, "row", T("sum.tt.waste"), Short(st.amount), nil, "bad")
+        local lost = st.lost or st.amount
+        Put(out, "row", T("sum.tt.wasteboss"),
+            fight and format(T("sum.tt.wastedps"), Short(lost / max(1, fight.to - fight.from))) or nil, Short(lost))
+        if st.casts then Put(out, "row", T("sum.tt.wastecasts"), tostring(st.casts)) end
+        Put(out, "row", T("sum.tt.wasteticks"), tostring(st.hits))
+        Tips.WasteTargets(out, st.tgt, st.tab)
+        TimeList(out, st.times)
+        return out
+    end
     if kind == "dmgto" then
         Head(out, T(def.tip))
         Put(out, "row", T("sum.tt.dmg"), Short(st.amount))
@@ -539,8 +557,8 @@ local function Locked(out, st)
         end
     end
 end
-function Tips.Badge(st, def)
-    local out = Body(st, def)
+function Tips.Badge(st, def, fight)
+    local out = Body(st, def, fight)
     if st.held then Locked(out, st) end
     return out
 end
@@ -838,6 +856,19 @@ function Tips.Abil(out, ab, head, total, one)
     for k = 1, #list do out[#out + 1] = list[k] end
     return true
 end
+function Tips.WasteTargets(out, tgt, tab)
+    local list = {}
+    for name, a in pairs(tgt or {}) do list[#list + 1] = { name = name, a = a } end
+    tsort(list, function(x, y)
+        if x.a ~= y.a then return x.a > y.a end
+        return x.name < y.name
+    end)
+    for k = 1, min(TIMES, #list) do
+        Put(out, "row", list[k].name, Short(list[k].a))
+        local m = tab and tab[list[k].name]
+        if m then Split(m, out, false, BLOCK_TOP, nil, true) end
+    end
+end
 function Tips.Row(b, who, v, class)
     local out = {}
     local kind = b.def.kind
@@ -870,6 +901,11 @@ function Tips.Row(b, who, v, class)
         if waves[0] then list[#list + 1] = { T("sum.tt.nowave"), Short(waves[0]) } end
         for k = 1, #list > 1 and min(TIMES, #list) or 0 do Put(out, "sub", list[k][1], list[k][2]) end
         Tips.Abil(out, b.ab and b.ab[who], #list > 1)
+    elseif kind == "waste" then
+        Put(out, "row", T("sum.tt.waste"), Short(v), nil, "bad")
+        local lost = b.lost and b.lost[who]
+        if lost then Put(out, "row", T("sum.tt.wasteboss"), Short(lost)) end
+        Tips.WasteTargets(out, b.split[who], b.tab and b.tab[who])
     elseif kind == "cannons" then
         Put(out, "row", T("sum.tt.ship"), Short(v), format("x%d", b.hits[who] or 0))
         Put(out, "row", T("sum.tt.gunsec"), format(T("sum.tt.sec"), floor(b.secs[who] or 0)))
@@ -1127,6 +1163,10 @@ function Tips.Hit(fight, hit, reason, row)
     local rule = hit.rule
     if info and info.missing then
         Put(out, "row", T("sum.tt.done"), format(T("sum.tt.of"), info.have or 0, rule.min or 1), nil, "bad")
+    elseif info and info.waste then
+        local d = ns.Penalties.Limits(rule)[1]
+        Put(out, "row", T("sum.tt.waste"), Short(info.amount or 0), nil, "bad")
+        Put(out, "row", T("sum.tt.limit"), d and ns.Penalties.Unit(info.need or 0, d) or Short(info.need or 0), nil, "dim")
     elseif info and info.need then
         local key = info.melee == nil and "sum.tt.needdps" or (info.melee and "sum.tt.needmelee" or "sum.tt.needranged")
         Put(out, "row", T(key), ns.Penalties.OfText(rule, info.melee == false and 2 or 1, info.amount or 0, info.need),

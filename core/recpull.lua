@@ -45,6 +45,8 @@ local summonSpell = {}
 local WP_NAMES = {
     [23133] = { "Gnomish Battle Chicken", "Battle Chicken" },
     [23074] = { "Arcanite Dragonling" },
+    [23075] = { "Mithril Mechanical Dragonling", "Mithril Dragonling" },
+    [23076] = { "Mechanical Dragonling" },
 }
 local wpNames = {}
 local titles

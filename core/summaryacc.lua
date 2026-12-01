@@ -345,7 +345,7 @@ local function UsefulHit(s, b, p, who, own, ts, guid, tkey, amount, over, key, d
         if b.limit then
             got = math.max(0, math.min(cut, v.hp - b.limit))
             v.hp = v.hp - cut
-            if not v.done and v.hp <= b.limit then v.done = true end
+            if not v.done and v.hp <= b.limit then v.done, v.doneAt = true, ts end
         end
         local phase = b.def.phase
         local held = v.capAt ~= nil and not v.freeAt

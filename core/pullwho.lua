@@ -34,7 +34,7 @@ function PullWho.Decide(hit, firsts, touch)
              timer = hit and hit.timer or nil }
 end
 function PullWho.Who(pull)
-    if pull.owner then return format(ns.T("pull.of"), pull.src, pull.owner) end
+    if pull.owner then return format(ns.T("pull.of"), pull.owner, pull.src) end
     if pull.pet then return format(ns.T("tl.pull.pet"), pull.src) end
     return pull.src
 end
@@ -68,6 +68,13 @@ function PullWho.Feed(pw, s, ts, sub, K, srcGUID, srcName, srcFlags, dstBoss, a1
         end
         tc.t, tc.spell, tc.sid, tc.guid, tc.pet = ts, a2, tonumber(a1), srcGUID, pet
     end
+end
+function PullWho.Strike(pw, s, ts, K, dstGUID, dstName, dstFlags)
+    if s.pull or not K.swing or not (K.dmg or K.miss) or not dstName or not dstFlags
+        or band(dstFlags, F_BY_PLAYER) == 0 then return end
+    local pet = band(dstFlags, F_PLAYER) == 0
+    s.pull = { t = ts, src = dstName, pet = pet, body = true }
+    pw.guid = pet and dstGUID or nil
 end
 function PullWho.Finish(pw, s, owners, pets)
     local hit = s.pull

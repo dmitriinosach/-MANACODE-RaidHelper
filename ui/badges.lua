@@ -88,6 +88,9 @@ end
 local function Edge(f, c)
     f:SetBackdropBorderColor(c[1], c[2], c[3], c[4] or 1)
 end
+local function Rest(f)
+    return f.alarm and style.red or style.edge
+end
 function Badges.Skin(f, color)
     if f.bare then
         f.bare = nil
@@ -142,7 +145,7 @@ function Badges.Unhighlight()
     for i = #lit, 1, -1 do
         local b = lit[i]
         b.lit = nil
-        Edge(b, style.edge)
+        Edge(b, Rest(b))
         b.glow:Hide()
         lit[i] = nil
     end
@@ -622,7 +625,7 @@ end
 local function Chrome(f)
     f.edgeR = f.modal and RESERVE or 8
     f.headIcon = f.head:CreateTexture(nil, "ARTWORK")
-    f.headIcon:SetPoint("TOPLEFT", 10, -6)
+    f.headIcon:SetPoint("TOPLEFT", 10, -3)
     f.headIcon:Hide()
     f.head:SetScript("OnEnter", HeadEnter)
     f.head:SetScript("OnLeave", HeadLeave)
@@ -642,7 +645,7 @@ local function Chrome(f)
     f.expand = b
 end
 local function MechanicHead(f, m)
-    local size = LH(f) - 2
+    local size = LH(f) + 4
     if m.icon then
         f.headIcon:SetTexture(m.icon)
         f.headIcon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
@@ -1041,7 +1044,7 @@ local function PersonalEnter(self)
     Edge(self, style.hover)
 end
 local function PersonalLeave(self)
-    Edge(self, self.lit and style.link or style.edge)
+    Edge(self, self.lit and style.link or Rest(self))
     HideTip()
 end
 local function PersonalHeadEnter(self)
@@ -1155,6 +1158,8 @@ function Badges.Personal(parent, sized)
         self.who = m.name
         named[m.name] = self
         self.lines = m.lines
+        self.alarm = m.alarm
+        if not self.lit then Edge(self, Rest(self)) end
         self.onClick = m.onClick
         self.onRightClick = m.onRightClick
         self.onWheel = m.onWheel

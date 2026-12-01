@@ -236,6 +236,9 @@ local function Chain(fight, hit, p, s)
         out[1] = format(T("proof.mindmg"), Plain(concat(names, ", ")),
             ns.Penalties.OfText(rule, info.melee == false and 2 or 1, info.amount or 0, info.need or 0))
         return out
+    elseif kind == "waste" then
+        out[1] = format(T("proof.waste"), Short(info.amount or 0))
+        return out
     elseif kind == "mindps" then
         out[1] = format(T("proof.mindps"), ns.Penalties.OfText(rule, 1, info.amount or 0, info.need or 0))
         return out

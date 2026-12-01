@@ -279,9 +279,10 @@ local function Entries(p, s)
         list[#list + 1] = { icon = Icon(ns.Penalties.ICONS[sp.rule.kind]), count = dmg and ns.Short(sp.amount) or Rate(sp.amount),
             verdict = "green", lines = Tips.Spared(sp) }
     end
-    local fired = {}
+    local fired, wasted = {}, nil
     for _, hit in ipairs(pens[p.name] or {}) do
         local grade = ns.Penalties.Grade(hit)
+        if hit.rule.kind == "waste" then wasted = grade end
         for _, sp in ipairs(hit.rule.spells or {}) do
             local k = ns.SpellKey(sp)
             fired[k] = fired[k] == "red" and "red" or grade
@@ -292,6 +293,7 @@ local function Entries(p, s)
         local st = p.badges[i]
         local bd = s.badges[i]
         if st and (st.n > 0 or (st.removed or 0) > 0 or forced[i] ~= nil) and not Hidden(bd)
+            and (bd.kind ~= "waste" or wasted)
             and (bd.kind ~= "tombbreak" or TombBadge(st, bd)) then
             local shown = bd.low and (st.min or 0) or (bd.kind == "stack" and not bd.pass and st.max or st.n)
             local alert = st.cleansed > 0
@@ -301,6 +303,7 @@ local function Entries(p, s)
             end
             if bd.kind == "dmgto" then text, alert = Short(st.amount), false end
             local grade
+            if bd.kind == "waste" then text, alert, grade = Short(st.amount), false, wasted or "yellow" end
             if bd.low and st.min == 0 then grade = "red" end
             if bd.kind == "cc" or bd.kind == "wrath" then
                 text = format("%d/%d", st.hits, st.n)
@@ -324,10 +327,13 @@ local function Entries(p, s)
             local ask
             if P and bd.kind == "killer" then
                 ask = Proof(p, P.ByKind("killer"))
+            elseif P and bd.kind == "waste" and wasted then
+                ask = Proof(p, P.ByKind("waste"))
             elseif P and what and fired[what] then
                 ask = Proof(p, P.BySpell(what))
             end
-            list[#list + 1] = Replay({ icon = Icon(st.icon or dutyIcon[i] or s.icons[i]),
+            local icon = bd.kind == "waste" and ns.kindIcons and ns.kindIcons.waste or st.icon or dutyIcon[i] or s.icons[i]
+            list[#list + 1] = Replay({ icon = Icon(icon),
                 proof = ask,
                 count = text,
                 alert = alert,
@@ -359,6 +365,13 @@ local function PersonalModel(p, s)
     else
         value = format(ns.T("sum.dps"), Rate(ns.Totals.Dps(p, s)))
         sub = AllLine(p.dmg, sec)
+        if ns.Waste and ns.Waste.Of(s, p) > 0 then
+            local red = false
+            for _, hit in ipairs(pens[p.name] or {}) do
+                red = red or (hit.rule.kind == "waste" and ns.Penalties.Grade(hit) == "red")
+            end
+            value = value .. " " .. ns.Kit.Hex(red and "text.bad" or "text.muted") .. "(" .. Rate(p.dmg / sec) .. ")|r"
+        end
     end
     local m = {
         name = p.name,
@@ -371,6 +384,9 @@ local function PersonalModel(p, s)
         onRightClick = OpenManual,
         onWheel = PageWheel,
     }
+    for _, hit in ipairs(pens[p.name] or {}) do
+        if hit.rule.kind == "waste" and ns.Penalties.Grade(hit) == "red" then m.alarm = true end
+    end
     if ns.ExpectView then ns.ExpectView.Personal(fight, s, p, m) end
     return m
 end
@@ -817,7 +833,11 @@ local function BlockList(b)
     local kind = b.def.kind
     for who, v in pairs(b.by) do
         local text
-        if kind == "dispels" or kind == "casts" or kind == "removed" then
+        local known = summary.byName and summary.byName[who]
+        if kind == "waste" then
+            text = format("%s  %s%s%%|r", Short(v), ns.Kit.Hex("text.note"),
+                ns.Fixed(v * 100 / max(1, known and known.dmg or 0)))
+        elseif kind == "dispels" or kind == "casts" or kind == "removed" then
             text = tostring(v)
         elseif kind == "taken" or kind == "shades" or b.def.soak then
             text = format("%s  %sx%d|r", Short(v), ns.Kit.Hex("text.note"), b.hits[who] or 0)
@@ -830,7 +850,6 @@ local function BlockList(b)
         else
             text = format("%s  %s%s%%|r", Short(v), ns.Kit.Hex("text.note"), ns.Fixed(v * 100 / max(1, b.total)))
         end
-        local known = summary.byName and summary.byName[who]
         local class = ns.Encounters.ClassOf(who) or (known and known.class)
         local lines = kind == "shades" and ns.ActionTips.Shades(b, who, class)
             or kind == "pullins" and ns.PullTips.Row(summary, b, who, class) or Tips.Row(b, who, v, class)
@@ -849,6 +868,10 @@ local function BlockTitle(b, name)
     local label = name or ns.T(b.label or b.def.label)
     if kind == "casts" then return format(ns.T("sum.k.casts"), label, b.total, b.casts) end
     if kind == "shades" then return format(ns.T("sum.k.shadestitle"), label, b.caught, b.summoned) end
+    if kind == "waste" then
+        return format(ns.T("sum.k.wastetitle"), label, Short(b.total),
+            Short((b.lostTotal or b.total) / max(1, ns.Totals.Time(summary))))
+    end
     local value = (kind == "dispels" or kind == "removed" or kind == "parries" or kind == "pullins") and tostring(b.total)
         or Short(b.total)
     return format(ns.T("sum.k.title"), label, value)

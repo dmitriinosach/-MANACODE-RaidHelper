@@ -397,7 +397,7 @@ local function NotePet(guid, owner)
     at[guid] = time()
     if petsN > K.PET_MAX + K.PET_SLACK then Recorder.PrunePets() end
 end
-local TRINKET_PET = { [23133] = 8836, [23074] = 12473 }
+local TRINKET_PET = { [23133] = 8836, [23074] = 12473, [23075] = 8615, [23076] = 2678 }
 local TRINKET_WAIT = 1
 local TRINKET_LIFE = 100
 local trinkets = {}

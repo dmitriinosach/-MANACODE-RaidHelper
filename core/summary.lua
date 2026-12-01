@@ -356,6 +356,7 @@ local function Build(fight)
     local lm = ns.LichMech and ns.LichMech.Begin(s, fight)
     local tp = ns.TombPull and ns.TombPull.Begin(s, fight)
     local tb = ns.TombBreak and ns.TombBreak.Begin(s, fight)
+    local ws = ns.Waste and ns.Waste.Begin(s, fight)
     local pa =ns.Parry and ns.Parry.Begin(s, fight)
     local mech = ns.ReplayMech and ns.ReplayMech.Begin(s, fight)
     local pu = ns.Putri and ns.Putri.Begin(s, fight, ns.GetDB().pets or {})
@@ -592,7 +593,10 @@ local function Build(fight)
             local inFight = ts >= lo and ts <= hi
             local mcSrc = srcName and byName[srcName] and srcFlags and band(srcFlags, F_PLAYER) == 0
                 and band(srcFlags, F_BY_PLAYER) == 0 and srcName or nil
-            if not s.pull then ns.PullWho.Feed(pw, s, ts, sub, K, srcGUID, srcName, srcFlags, dstBoss, a1, a2) end
+            if not s.pull then
+                if srcBoss then ns.PullWho.Strike(pw, s, ts, K, dstGUID, dstName, dstFlags) end
+                ns.PullWho.Feed(pw, s, ts, sub, K, srcGUID, srcName, srcFlags, dstBoss, a1, a2)
+            end
             if sub == "SPELL_CAST_SUCCESS" and p and dst and sk and srcName == who
                 and s.given[sk] and (dstName ~= who or s.badges[s.given[sk]].self) then
                 Given(s, fight, p, dst, sk, id, ts)
@@ -612,6 +616,11 @@ local function Build(fight)
                 ns.ReplayMech.Event(mech, ts, sub, srcGUID, srcName, dstGUID, dstName, a1, a4, id)
             end
             if tp and tp.subs[sub] then ns.TombPull.Feed(tp, ts, sub, dstName, a1) end
+            if ws and who and ws.castSubs[sub] then ns.Waste.Cast(ws, ts, srcGUID, id, dstGUID) end
+            if ws and inFight and dstKey and ws.subs[sub]
+                and (ws.watch[dstKey] or (who and dstFlags and band(dstFlags, F_HOSTILE) > 0)) then
+                ns.Waste.Aura(ws, ts, sub, srcGUID, srcName, who, dstGUID, dstKey, sk, id)
+            end
             if tb and sub == "UNIT_DIED" then
                 ns.TombBreak.Died(tb, ts, dstGUID)
             elseif tb and tb.subs[sub] then
@@ -681,6 +690,11 @@ local function Build(fight)
                         ns.Totals.Damage(p, srcName ~= who, srcName, swing, a1, a2, amount, swing and a7 or a10)
                         Acc.DamageTo(s, p, who, dstName, dstKey, amount, srcName, swing, a2, swing and a7 or a10,
                             swing and MELEE_ID or a1, srcKey, dstGUID)
+                        if ws then
+                            ns.Waste.Hit(ws, who, ts, srcGUID, srcName, srcKey, dstGUID, dstKey, dstName,
+                                not swing and sk or nil, not swing and a2 or nil, amount,
+                                sub == "SPELL_PERIODIC_DAMAGE", swing, swing and MELEE_ID or id)
+                        end
                         if dstBoss then p.bossDmg = p.bossDmg + amount end
                         if dstBoss or not bossOnly then
                             local cut = amount - math.max(0, tonumber(swing and a2 or a5) or 0)
@@ -1060,6 +1074,7 @@ local function Build(fight)
     if pl then ns.SummaryPull.Finish(pl) end
     if rs then ns.RuneSwap.Finish(rs) end
     if bn then ns.BloodNova.Finish(bn) end
+    if ws then ns.Waste.Finish(ws) end
     if ns.Away then ns.Away.Run(s, fight) end
     if pu and pu.fair then ns.OozeFair.Finish(pu.fair, s) end
     if zb then s.zoneBuff = ns.ZoneBuff.Finish(zb) end

@@ -41,6 +41,9 @@ ns.summaries[ns.ENC.lichking] = {
         { kind = "hit", spell = 73529, gap = 2, tip = "sum.b.shadowtrap" },
         { kind = "trap", id = 73529, tip = "sum.b.trapboom" },
         { kind = "death", spells = { 72762 }, id = 73710, neutral = true, tip = "sum.b.defiledeath" },
+        { kind = "waste", useful = true, splashBad = true, id = 71844, rule = "lich.waste", tip = "sum.b.waste.valkyr" },
+        { kind = "waste", names = { 37695, 37698 }, phase = "p1", id = 70358, rule = "lich.waste", tip = "sum.b.waste.ghoul" },
+        { kind = "waste", names = { 37799, 39190 }, id = 70498, rule = "lich.waste", tip = "sum.b.waste.spirit" },
     },
     blocks = {
         { kind = "taken", label = "sum.k.defile", spells = { 72762 } },
@@ -49,5 +52,6 @@ ns.summaries[ns.ENC.lichking] = {
           wave = "valkyr", phase = "p2", heroic = 63106 },
         { kind = "damageTo", label = "sum.k.spheres", names = { 36633 } },
         { kind = "dispels", label = "sum.k.plague", spell = 73787 },
+        { kind = "waste", label = "sum.k.waste" },
     },
 }
