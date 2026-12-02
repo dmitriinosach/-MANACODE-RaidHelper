@@ -63,3 +63,77 @@ end
 function Ext.Broken(key)
     return broken[Key(key)] == true
 end
+Ext.ABSENT = {
+    { key = "tactics", addon = "ManaCode_Tactics", url = "https://github.com/dmitriinosach/-MANACODE-Tactics/releases",
+        loc = "shell.absent.tactics" },
+}
+local UPDATER = false
+UPDATER = true
+local Kit = ns.Kit
+local ABS_W = 460
+local ABS_GAP = 10
+local function AbsentOff(a)
+    if not GetAddOnInfo then return false end
+    local _, _, _, _, _, reason = GetAddOnInfo(a.addon)
+    return reason ~= nil and reason ~= "MISSING"
+end
+local function AbsentBuild(page, a)
+    local off = AbsentOff(a)
+    local box = CreateFrame("Frame", nil, page)
+    box:SetPoint("CENTER", page, "CENTER", 0, 20)
+    page.absent = box
+    local lines = {}
+    local function Line(font, text, token)
+        local fs = Kit.Str(box, font)
+        fs:SetJustifyH("CENTER")
+        fs:SetText(text)
+        if token then Kit.Text(fs, token) end
+        lines[#lines + 1] = fs
+        return fs
+    end
+    Kit.Title(Line("GameFontNormalLarge", ns.T(a.loc .. (off and ".off" or ".missing"))))
+    Line("GameFontHighlight", ns.T(a.loc .. ".what"), "text.secondary")
+    if off then
+        Line("GameFontHighlight", ns.T(a.loc .. ".on"), "text.primary")
+    else
+        Line("GameFontHighlight", ns.T(a.loc .. ".get"), "text.primary")
+        if UPDATER then Line("GameFontHighlight", ns.T(a.loc .. ".updater"), "text.primary") end
+        box.field = ns.About.LinkField(box, a.url, Kit.GrowH(24, "GameFontHighlightSmall"), ns.T(a.loc .. ".tab"), nil)
+    end
+    box.lines = lines
+end
+local function AbsentSize(page, w)
+    local box = page.absent
+    if not box then return end
+    local width = math.max(200, math.min(math.floor(ABS_W * Kit.FontScale("GameFontHighlight", true) + 0.5), w - 40))
+    box:SetWidth(width)
+    local y = 0
+    for i, fs in ipairs(box.lines) do
+        fs:ClearAllPoints()
+        fs:SetWidth(width)
+        fs:SetPoint("TOP", box, "TOP", 0, -y)
+        y = y + fs:GetStringHeight() + (i == 1 and ABS_GAP * 1.5 or ABS_GAP)
+    end
+    if box.field then
+        box.field:ClearAllPoints()
+        box.field:SetWidth(width)
+        box.field:SetPoint("TOP", box, "TOP", 0, -(y + ABS_GAP))
+        y = y + ABS_GAP + box.field:GetHeight()
+    end
+    box:SetHeight(math.max(1, y))
+end
+function Ext.Absent(a)
+    if IsAddOnLoaded and IsAddOnLoaded(a.addon) then return false end
+    return Ext.Page(a.key, {
+        label = function() return ns.T(a.loc .. ".tab") end,
+        build = function(page) AbsentBuild(page, a) end,
+        size = function(page, w) AbsentSize(page, w) end,
+        theme = function(page) AbsentSize(page, page:GetWidth()) end,
+    })
+end
+local login = CreateFrame("Frame")
+login:RegisterEvent("PLAYER_LOGIN")
+login:SetScript("OnEvent", function(self)
+    self:UnregisterAllEvents()
+    for _, a in ipairs(Ext.ABSENT) do Ext.Absent(a) end
+end)

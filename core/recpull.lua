@@ -216,9 +216,14 @@ local function TipOwner(guid)
     return owner, how
 end
 function RecPull.Owner(guid, name, flags)
-    local pets = ns.GetDB().pets
+    local db = ns.GetDB()
+    local pets = db.pets
+    local own = db.live and db.live.pets
     local o = pets[guid]
-    if o then return o end
+    if o then
+        if own and own[guid] == nil then own[guid] = o end
+        return o
+    end
     local how
     o = PetOwner(guid)
     if o then
@@ -237,6 +242,11 @@ function RecPull.Owner(guid, name, flags)
     end
     if not o then return nil end
     pets[guid] = o
+    if db.live then
+        own = own or {}
+        db.live.pets = own
+        own[guid] = o
+    end
     RecPull.Log(guid, name, o, how)
     return o
 end

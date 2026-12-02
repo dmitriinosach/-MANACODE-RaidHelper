@@ -146,7 +146,7 @@ local function GunEnd(s, fight)
     local b = s.gun
     if not b then return end
     local eps = s.gunEps
-    local pets = ns.GetDB().pets or {}
+    local pets = ns.Store.Pets(fight)
     for k = 1, #eps do eps[k].rider = Seat(s, eps[k], true) or Voted(eps[k]) end
     for k = 1, #eps do
         local ep = eps[k]

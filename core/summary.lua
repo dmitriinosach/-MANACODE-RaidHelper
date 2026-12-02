@@ -359,7 +359,7 @@ local function Build(fight)
     local ws = ns.Waste and ns.Waste.Begin(s, fight)
     local pa =ns.Parry and ns.Parry.Begin(s, fight)
     local mech = ns.ReplayMech and ns.ReplayMech.Begin(s, fight)
-    local pu = ns.Putri and ns.Putri.Begin(s, fight, ns.GetDB().pets or {})
+    local pu = ns.Putri and ns.Putri.Begin(s, fight, ns.Store.Pets(fight))
     local badges = s.badges
     local track = s.track
     local phHooks = track and track.idx.hooks
@@ -427,7 +427,7 @@ local function Build(fight)
             end
         end
     end
-    local pets = ns.GetDB().pets or {}
+    local pets = ns.Store.Pets(fight)
     local ctl = watch.ctl and ns.MindCtl.Begin(watch.ctl, byName, owners, pets, def.mcDrain)
     local from, to = fight.from - LEAD, fight.to + TAIL
     local lo, hi = fight.from - EDGE, fight.to + EDGE
@@ -467,7 +467,7 @@ local function Build(fight)
         local srcBoss, dstBoss = IsBossKey(fight, srcKey), IsBossKey(fight, dstKey)
         ns.NoteOwner(owners, sub, srcFlags, srcName, dstGUID)
         if dstName and K.aura then
-            ns.Totals.Aura(tt, ts, sub, srcGUID, srcName, srcFlags, dstName, a1, a2)
+            ns.Totals.Aura(tt, ts, sub, srcGUID, srcName, srcFlags, dstName, a1, a2, dstGUID)
         end
         if sub == "FW_PULLT" then ns.PullTimer.Feed(s, ts, srcName, a1, a2) end
         if sub == PULLER then ns.PullWho.First(pw, ts, srcName, dstName, a1) end
@@ -693,11 +693,13 @@ local function Build(fight)
                         if ws then
                             ns.Waste.Hit(ws, who, ts, srcGUID, srcName, srcKey, dstGUID, dstKey, dstName,
                                 not swing and sk or nil, not swing and a2 or nil, amount,
-                                sub == "SPELL_PERIODIC_DAMAGE", swing, swing and MELEE_ID or id)
+                                sub == "SPELL_PERIODIC_DAMAGE", swing, swing and MELEE_ID or id, tonumber(a5))
                         end
                         if dstBoss then p.bossDmg = p.bossDmg + amount end
                         if dstBoss or not bossOnly then
                             local cut = amount - math.max(0, tonumber(swing and a2 or a5) or 0)
+                            cut = ns.Totals.Bitten(tt, who, srcName, dstGUID, not swing and id or nil,
+                                sub == "SPELL_PERIODIC_DAMAGE", cut)
                             p.goodDmg = p.goodDmg + cut
                             if useful and dstKey and useful.names[dstKey] then
                                 useful.cutBy[p.name] = (useful.cutBy[p.name] or 0) + cut
@@ -892,7 +894,7 @@ local function Build(fight)
                     local i = lst[j]
                     local bd = badges[i]
                     local bk = Keys(bd)
-                    if bd.kind == "aura" and not (bd.exact and not bd.shed[id or 0]) then
+                    if bd.kind == "aura" and not (bd.exact and not bd.shed[id or 0]) and not (bd.only and not bd.only[id or 0]) then
                         local st = dst.badges[i]
                         local new = sub == "SPELL_AURA_APPLIED"
                         if bd.shed then

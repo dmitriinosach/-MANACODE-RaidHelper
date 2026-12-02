@@ -252,7 +252,7 @@ Kit.themes.dark = {
                 fade = { grad = { dir = "HORIZONTAL", from = { 0, 0, 0, 0.88 }, to = { 0, 0, 0, 0.72 } } },
             },
         },
-        raidOn = { lift = 0.7, glow = { 0.06, 0.32 }, art = 0.95 },
+        raidOn = { lift = 0.35, glow = { 0, 0.16 }, art = 0.8 },
     },
     card = {
         backdrop = {

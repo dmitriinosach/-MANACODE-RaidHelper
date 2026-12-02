@@ -29,7 +29,7 @@ function T.New(fight)
         end
     end
     return { fight = fight, def = def, npc = ns.NpcKeyOf(def.npc), aura = aura, players = fight.players or {},
-             owners = {}, pets = ns.GetDB().pets or {}, tombs = {}, order = {}, jail = {}, series = series, burst = {},
+             owners = {}, pets = ns.Store and ns.Store.Pets and ns.Store.Pets(fight) or ns.GetDB().pets or {}, tombs = {}, order = {}, jail = {}, series = series, burst = {},
              cnt = {} }
 end
 local function Tomb(c, guid, name, ts)

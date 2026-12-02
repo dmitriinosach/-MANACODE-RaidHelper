@@ -749,7 +749,7 @@ local function InstallWidgetFallback()
             end
             if self.tipLines then
                 for i = 1, #self.tipLines do
-                    GameTooltip:AddLine(self.tipLines[i], 0.75, 0.75, 0.75)
+                    GameTooltip:AddLine(self.tipLines[i], 0.75, 0.75, 0.75, true)
                 end
             end
             GameTooltip:Show()

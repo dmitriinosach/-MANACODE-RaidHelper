@@ -3,8 +3,8 @@
 ## Notes: Raid review from the combat log.
 ## Notes-ruRU: Разбор рейда по боевому логу
 ## Author: Manacode
-## Version: 1.19.0
-## X-Date: 2026-12-01
+## Version: 1.20.0
+## X-Date: 2026-12-02
 ## X-RecFormat: 2
 ## SavedVariables: ManaCodeRaidHelperDB, ManaCodeRaidLeadDB
 ## SavedVariablesPerCharacter: ManaCodeRaidHelperChar
@@ -127,6 +127,7 @@ core\recach.lua
 core\recpull.lua
 core\recorder.lua
 core\meter.lua
+core\incoming.lua
 core\effects.lua
 core\deaths.lua
 core\streams.lua

@@ -356,6 +356,7 @@ function Kit.Menu(items, anchor)
         elseif it.isTitle then
             options[#options + 1] = { key = i, label = it.text, disabled = true, tipTitle = false }
         else
+            if it.selected then value[i] = true end
             options[#options + 1] = { key = i, label = it.text, disabled = it.disabled, tip = it.tip, tipTitle = false,
                                       check = it.checked, seg = it.seg, swatch = it.swatch, value = it.value, note = it.note, kind = it.kind,
                                       onSeg = it.seg and function(k)

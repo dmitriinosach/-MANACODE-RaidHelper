@@ -4,6 +4,7 @@ local VIEWS = { "chron", "short" }
 local View = {}
 ns.ProofView = View
 local hovered
+local hoveredShow
 local settings = {}
 local watcher = CreateFrame("Frame")
 local function T(key)
@@ -29,9 +30,9 @@ function View.Lines(ask)
     out[#out + 1] = { kind = "foot", key = "rmb", left = T("proof.tip.btn") }
     return out
 end
-function View.Enter(mark)
+function View.Enter(mark, show)
     if not (mark.proof and ns.Proof) then return false end
-    hovered = mark
+    hovered, hoveredShow = mark, show
     local lines = mark.lines or {}
     local feet = #lines + 1
     while feet > 1 and lines[feet - 1].kind == "foot" do feet = feet - 1 end
@@ -44,7 +45,8 @@ function View.Enter(mark)
     for i = feet, #lines do out[#out + 1] = lines[i] end
     out[#out + 1] = { kind = "foot", key = "ctrl", left = format(T("proof.tip.ctrl"), ns.Proof.Label(ns.Proof.Channel())) }
     if not Ctrl() then out[#out + 1] = { kind = "foot", key = "Ctrl", left = T("proof.tip.hold") } end
-    ns.Tip.Dock(mark, out, mark.tipIcon)
+    local put = show or ns.Tip.Dock
+    put(mark, out, mark.tipIcon)
     return true
 end
 function View.Leave(mark)
@@ -163,5 +165,5 @@ end
 watcher:RegisterEvent("MODIFIER_STATE_CHANGED")
 watcher:SetScript("OnEvent", ns.Prof.Wrap("bg.proof", function()
     local m = hovered
-    if m and m:IsVisible() and m.proof then View.Enter(m) end
+    if m and m:IsVisible() and m.proof then View.Enter(m, hoveredShow) end
 end))

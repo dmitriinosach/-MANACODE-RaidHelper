@@ -15,7 +15,7 @@ local ICONS = {
     mindps = "Interface\\Icons\\Ability_Warrior_BattleShout",
     mcdamage = "Interface\\Icons\\Spell_Shadow_ShadowWordDominate",
     away = "Interface\\Icons\\Ability_Hunter_RunningShot",
-    waste = "Interface\\AddOns\\" .. ns.ADDON .. "\\art\\waste\\pig",
+    waste = "Interface\\Icons\\Ability_Hunter_Pet_Boar",
     manual = "Interface\\Icons\\INV_Misc_Note_02",
 }
 local SYS = {
@@ -694,7 +694,7 @@ local function Detect(rule, p, s, fight)
         if ns.Waste then amount, first = ns.Waste.Of(s, p) end
         local need = Penalties.Threshold(rule) or 0
         if amount > 0 and amount >= need then
-            out[1] = { t = first and fight.from + first, amount = amount, need = need, waste = true }
+            out[1] = { t = first and fight.from + first, amount = amount, need = need, waste = true, who = p.name }
         end
     elseif kind == "away" then
         local st = ns.Away and ns.Away.StatOf(s, p)

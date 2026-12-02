@@ -235,5 +235,5 @@ ns.kindIcons = {
     friendly = "Interface\\Icons\\Spell_Shadow_Charm",
     parries = "Interface\\Icons\\Ability_Parry",
     parry = "Interface\\Icons\\Ability_Parry",
-    waste = "Interface\\AddOns\\" .. ns.ADDON .. "\\art\\waste\\pig",
+    waste = "Interface\\Icons\\Ability_Hunter_Pet_Boar",
 }

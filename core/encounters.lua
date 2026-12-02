@@ -1181,7 +1181,7 @@ local function BuildTimeline(fight, who, idx)
         out.pull = { t = ts, src = srcName,
                      spell = (not swing) and tostring(a2 or a1) or nil,
                      pet = band(srcFlags, F_PLAYER) == 0,
-                     owner = srcGUID and (owners[srcGUID] or (ns.GetDB().pets or {})[srcGUID]) or nil }
+                     owner = srcGUID and (owners[srcGUID] or ns.Store.Pets(fight)[srcGUID]) or nil }
     end
     out.hp = ns.Streams.HpList(idx.segs, who, from, to)
     out.mana = ns.Streams.ManaList(idx.segs, who, from, to)

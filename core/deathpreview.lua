@@ -17,12 +17,17 @@ local CAST_GAP = 3
 local CAST_MAX = 16
 local OWN_MAX = 24
 local BIG_MAX = 3
-local TOP_MAX = 3
 local DEATH_BACK = 1
 local DEATH_AHEAD = 8
 local KILL_SLACK = 0.3
 local HP_BACK = 3
 local KILL_WINDOW = ns.Deaths.KILL_WINDOW
+local LOG_MAX = 12
+local LOG_MERGE = 0.5
+local LOG_FULL = 0.9
+local LOG_HP_LAG = 0.25
+local LOG_SAME = 0.05
+local LOG_LEAD = 2
 local LOCK_SLACK = 1
 local HP_STEP = 0.01
 local HP_SKEW = 0.3
@@ -41,7 +46,8 @@ local PREVIEW_KINDS = { skull = true, death = true, killer = true, hit = true, a
                         stack = true, chased = true, blast = true, emote = true }
 local DP = {}
 ns.DeathPreview = DP
-DP.BEFORE, DP.AFTER, DP.BIN, DP.AURA_ROWS, DP.TOP_MAX = BEFORE, AFTER, BIN, AURA_ROWS, TOP_MAX
+DP.BEFORE, DP.AFTER, DP.BIN, DP.AURA_ROWS = BEFORE, AFTER, BIN, AURA_ROWS
+DP.LOG_MAX = LOG_MAX
 function DP.Wants(kind)
     return kind ~= nil and PREVIEW_KINDS[kind] == true
 end
@@ -80,12 +86,14 @@ local function New(who, at, death)
                  from = at - before, to = at + after, bin = BIN, n = n,
                  dmg = {}, abs = {}, heal = {}, over = {}, hpT = {}, hpV = {}, hpMax = 0,
                  bigT = {}, bigV = {}, bigId = {}, bigLabel = {}, kbV = 0, kbOver = 0,
-                 srcLabel = {}, srcId = {}, srcV = {}, srcAt = {}, topLabel = {}, topId = {}, topV = {},
                  auraId = {}, auraLabel = {}, auraMax = {}, auraCover = {}, auraLive = {}, auraSrc = {}, rows = {}, extra = 0,
                  spanAura = {}, spanFrom = {}, spanTo = {}, spanStack = {},
                  castT = {}, castId = {}, castLabel = {}, castSrc = {}, ownT = {},
                  defT = {}, defId = {}, defLabel = {},
-                 dmgSum = 0, healSum = 0, lines = 0, ms = 0 }
+                 dmgSum = 0, healSum = 0, lines = 0, ms = 0,
+                 raw = { n = 0, t = {}, kind = {}, id = {}, label = {}, v = {}, src = {} },
+                 logT = {}, logEnd = {}, logKind = {}, logId = {}, logLabel = {}, logV = {}, logN = {}, logSrc = {},
+                 logHp = {}, logKill = {}, logFirst = 1, earlyDmg = 0, earlyHeal = 0 }
     if death then
         pv.sumFrom, pv.sumTo, pv.sumSpan = at - SUM_SPAN, at, SUM_SPAN
     else
@@ -210,29 +218,13 @@ local function EnemyCast(pv, st, ts, id, label, src)
     if k > CAST_MAX then return end
     pv.castT[k], pv.castId[k], pv.castLabel[k], pv.castSrc[k] = ts, id or false, label, src or ""
 end
-local function Source(pv, label, id, net)
-    local k = pv.srcAt[label]
-    if not k then
-        k = #pv.srcLabel + 1
-        pv.srcAt[label] = k
-        pv.srcLabel[k], pv.srcId[k], pv.srcV[k] = label, id or false, 0
-    end
-    pv.srcV[k] = pv.srcV[k] + net
+local function Raw(pv, ts, kind, id, label, v, src)
+    local r = pv.raw
+    local n = r.n + 1
+    r.n = n
+    r.t[n], r.kind[n], r.id[n], r.label[n], r.v[n], r.src[n] = ts, kind, id or false, label, v, src or false
 end
-local function TopSources(pv)
-    local order = {}
-    for k = 1, #pv.srcLabel do order[k] = k end
-    table.sort(order, function(a, b)
-        if pv.srcV[a] ~= pv.srcV[b] then return pv.srcV[a] > pv.srcV[b] end
-        return pv.srcLabel[a] < pv.srcLabel[b]
-    end)
-    for i = 1, min(TOP_MAX, #order) do
-        local k = order[i]
-        pv.topLabel[i], pv.topId[i], pv.topV[i] = pv.srcLabel[k], pv.srcId[k], pv.srcV[k]
-    end
-    pv.srcAt = nil
-end
-local function Hit(pv, ts, sub, swing, srcName, a1, a2, a3, a4, a5, a6, a7, a9)
+local function Hit(pv, ts, sub, swing, srcName, srcPlayer, a1, a2, a3, a4, a5, a6, a7, a9)
     local amount, over, absorbed, id, label
     if sub == "ENVIRONMENTAL_DAMAGE" then
         amount, over, absorbed, label = tonumber(a2) or 0, tonumber(a3) or 0, tonumber(a7) or 0, ns.EnvName(a1)
@@ -249,9 +241,11 @@ local function Hit(pv, ts, sub, swing, srcName, a1, a2, a3, a4, a5, a6, a7, a9)
     if ts <= pv.sumTo and ts > pv.sumFrom then
         local net = amount - over + absorbed
         pv.dmgSum = pv.dmgSum + net
-        if net > 0 then Source(pv, label, id, net) end
     end
-    if amount > 0 then Big(pv, ts, amount, id, label) end
+    if amount > 0 then
+        Big(pv, ts, amount, id, label)
+        Raw(pv, ts, "d", id, label, amount, srcPlayer and srcName or nil)
+    end
     if pv.death and ts <= pv.at + KILL_SLACK and (over > 0 or pv.kbOver == 0) then
         pv.kbT, pv.kbV, pv.kbOver, pv.kbId, pv.kbLabel, pv.kbSrc = ts, amount, over, id, label, srcName
     end
@@ -262,10 +256,14 @@ local function Soaked(pv, ts, amount)
     pv.abs[b] = pv.abs[b] + amount
     if ts <= pv.sumTo and ts > pv.sumFrom then pv.dmgSum = pv.dmgSum + amount end
 end
-local function Healed(pv, ts, a4, a5)
+local function Healed(pv, ts, srcName, a1, a2, a4, a5)
     local amount = tonumber(a4) or 0
     local over = tonumber(a5) or 0
     local eff = max(0, amount - over)
+    if eff > 0 then
+        local self = srcName == nil or srcName == pv.who
+        Raw(pv, ts, "h", tonumber(a1), self and tostring(a2 or a1) or srcName, eff, not self and srcName or nil)
+    end
     local b = DP.BinOf(pv, ts)
     pv.heal[b] = pv.heal[b] + eff
     pv.over[b] = pv.over[b] + min(amount, over)
@@ -295,16 +293,18 @@ local function ScanMine(fight, idx, pv, st)
                 Materialize(pv, st)
                 local swing = find(sub, "SWING", 1, true) ~= nil
                 if dstName == who and find(sub, "_DAMAGE", 1, true) then
-                    Hit(pv, ts, sub, swing, srcName, a1, a2, a3, a4, a5, a6, a7, a9)
+                    local player = srcName ~= who and srcFlags ~= nil and band(srcFlags, F_PLAYER) > 0
+                    Hit(pv, ts, sub, swing, srcName, player, a1, a2, a3, a4, a5, a6, a7, a9)
                 elseif dstName == who and find(sub, "_MISSED", 1, true) then
                     if (swing and a1 or a4) == "ABSORB" then Soaked(pv, ts, tonumber(swing and a2 or a5) or 0) end
                 elseif dstName == who and find(sub, "_HEAL", 1, true) then
-                    Healed(pv, ts, a4, a5)
+                    Healed(pv, ts, srcName, a1, a2, a4, a5)
                 elseif srcName == who and sub == "SPELL_CAST_SUCCESS" then
                     local id = tonumber(a1)
                     if id and defensives[id] then
                         local k = #pv.defT + 1
                         pv.defT[k], pv.defId[k], pv.defLabel[k] = ts, id, tostring(a2 or a1)
+                        Raw(pv, ts, "def", id, pv.defLabel[k], 0)
                     elseif #pv.ownT < OWN_MAX then
                         pv.ownT[#pv.ownT + 1] = ts
                     end
@@ -560,6 +560,56 @@ function DP.HasMap(fight)
     end
     return false
 end
+local function HpAfter(pv, t)
+    local best = false
+    for k = 1, #pv.hpT do
+        if pv.hpT[k] <= t then best = pv.hpV[k] else break end
+    end
+    return best
+end
+local function Log(pv)
+    local r = pv.raw
+    pv.raw = nil
+    local from, to = pv.sumFrom, pv.sumTo
+    if pv.death then
+        from, to = pv.from, pv.kbT or (pv.at + KILL_SLACK)
+        for k = #pv.hpT, 1, -1 do
+            if pv.hpT[k] <= pv.at and pv.hpV[k] >= LOG_FULL then
+                from = max(from, pv.hpT[k] - LOG_LEAD)
+                break
+            end
+        end
+    end
+    local n = 0
+    for k = 1, r.n do
+        local ts, kind, label, src = r.t[k], r.kind[k], r.label[k], r.src[k]
+        if ts >= from and ts <= to then
+            if n > 0 and kind ~= "def" and pv.logKind[n] == kind and pv.logLabel[n] == label and pv.logSrc[n] == src
+                and ts - pv.logT[n] <= LOG_MERGE and not pv.logKill[n] then
+                pv.logN[n], pv.logV[n], pv.logEnd[n] = pv.logN[n] + 1, pv.logV[n] + r.v[k], ts
+            else
+                n = n + 1
+                pv.logT[n], pv.logEnd[n], pv.logKind[n], pv.logId[n], pv.logLabel[n] = ts, ts, kind, r.id[k], label
+                pv.logV[n], pv.logN[n], pv.logSrc[n], pv.logKill[n] = r.v[k], 1, src, false
+            end
+            if kind == "d" and pv.kbT == ts and pv.kbLabel == label then pv.logKill[n] = true end
+        end
+    end
+    for k = 1, n do
+        local t = pv.logEnd[k] + LOG_HP_LAG
+        local q = k + 1
+        while q <= n and pv.logT[q] <= pv.logEnd[k] + LOG_SAME do q = q + 1 end
+        if q <= n and pv.logT[q] - LOG_SAME < t then t = max(pv.logEnd[k] + LOG_SAME, pv.logT[q] - LOG_SAME) end
+        pv.logHp[k] = not pv.logKill[k] and HpAfter(pv, t)
+    end
+    if n > LOG_MAX then
+        pv.logFirst = n - LOG_MAX + 2
+        for k = 1, pv.logFirst - 1 do
+            if pv.logKind[k] == "d" then pv.earlyDmg = pv.earlyDmg + pv.logV[k]
+            elseif pv.logKind[k] == "h" then pv.earlyHeal = pv.earlyHeal + pv.logV[k] end
+        end
+    end
+end
 local function PickRows(pv)
     local cover = pv.auraCover
     for k = 1, #pv.spanAura do
@@ -601,11 +651,11 @@ function DP.Build(fight, idx, who, at, death)
     HpMarks(pv)
     PickRows(pv)
     SortCasts(pv)
-    TopSources(pv)
     for id, label in pairs(st.locks) do
         if label then pv.lockId, pv.lockLabel = id, label end
     end
     if pv.kbT and pv.at - pv.kbT > KILL_WINDOW then pv.kbT = nil end
+    Log(pv)
     pv.ms = debugprofilestop() - p0
     return pv
 end

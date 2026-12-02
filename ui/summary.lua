@@ -209,6 +209,36 @@ local function ConsMarks(list, p)
         list[#list + 1] = Replay({ icon = tex, count = tostring(#g), lines = Tips.Cons(g) }, fight.from + e.t)
     end
 end
+local WASTE_DEF = { kind = "waste", tip = "sum.k.waste" }
+local function WasteMerged(s, p)
+    local out
+    for i = 1, s.own or 0 do
+        local b = p.badges[i]
+        if s.badges[i].kind == "waste" and b and b.n > 0 then
+            out = out or { n = 1, hits = 0, cleansed = 0, amount = 0, lost = 0, casts = 0, times = {}, tgt = {}, tab = {} }
+            out.hits, out.amount = out.hits + b.hits, out.amount + b.amount
+            out.lost, out.casts = out.lost + (b.lost or b.amount), out.casts + (b.casts or 0)
+            local t = b.times[1]
+            if t and (not out.times[1] or t < out.times[1]) then out.times[1] = t end
+            for tn, a in pairs(b.tgt or {}) do out.tgt[tn] = (out.tgt[tn] or 0) + a end
+            for tn, m in pairs(b.tab or {}) do
+                local to = out.tab[tn] or {}
+                out.tab[tn] = to
+                for key, r in pairs(m) do
+                    local x = to[key]
+                    if not x then
+                        to[key] = { a = r.a, n = r.n, id = r.id, cast = r.cast }
+                    else
+                        x.a, x.n = x.a + r.a, x.n + r.n
+                        if r.cast then x.cast = (x.cast or 0) + r.cast end
+                    end
+                end
+            end
+        end
+    end
+    if out and out.casts == 0 then out.casts = nil end
+    return out
+end
 local function Entries(p, s)
     local list = {}
     local P = ns.Proof
@@ -289,9 +319,13 @@ local function Entries(p, s)
         end
         if hit.rule.npc then fired[ns.NpcKeyOf(hit.rule.npc)] = "red" end
     end
+    local pig = wasted and WasteMerged(s, p)
     for i = 1, #s.badges do
         local st = p.badges[i]
         local bd = s.badges[i]
+        if bd.kind == "waste" and st and st.n > 0 and not Hidden(bd) then
+            st, bd, pig = pig, WASTE_DEF, nil
+        end
         if st and (st.n > 0 or (st.removed or 0) > 0 or forced[i] ~= nil) and not Hidden(bd)
             and (bd.kind ~= "waste" or wasted)
             and (bd.kind ~= "tombbreak" or TombBadge(st, bd)) then
@@ -319,6 +353,7 @@ local function Entries(p, s)
                 end
                 text = format("%d/%d", shed, #st.hangs)
                 grade = shed > 0 and (bd.want == "shed" and "green" or "yellow") or nil
+                if bd.shedBy and shed == 0 and not bd.shedBy[p.class or ""] then text = tostring(#st.hangs) end
             end
             local first = First(st.times)
             local linked = bd.kind == "killer" or bd.kind == "given" or bd.kind == "got"

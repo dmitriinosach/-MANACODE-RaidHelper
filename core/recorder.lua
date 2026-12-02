@@ -395,6 +395,15 @@ local function NotePet(guid, owner)
     if pets[guid] == nil then petsN = petsN + 1 end
     pets[guid] = owner
     at[guid] = time()
+    local live = db.live
+    if live then
+        local own = live.pets
+        if not own then
+            own = {}
+            live.pets = own
+        end
+        own[guid] = owner
+    end
     if petsN > K.PET_MAX + K.PET_SLACK then Recorder.PrunePets() end
 end
 local TRINKET_PET = { [23133] = 8836, [23074] = 12473, [23075] = 8615, [23076] = 2678 }

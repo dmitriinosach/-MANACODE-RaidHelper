@@ -126,12 +126,12 @@ local KEY_MINW = 28
 Kit.KEYCAP = { lmb = "key.lmb", rmb = "key.rmb", shift = "key.shift", ctrl = "key.ctrl", alt = "key.alt" }
 local KINDS = {
     head = { font = "GameFontNormal", left = "tip.title", right = "tip.dim", small = "GameFontHighlightSmall" },
-    title = { font = "GameFontNormal", left = "tip.title", wrap = true, gap = 0 },
+    title = { font = "GameFontNormal", left = "tip.title", gap = 0 },
     row = { font = "GameFontHighlight", left = "tip.body", right = "text.primary" },
-    sub = { font = "GameFontHighlightSmall", left = "text.secondary", right = "text.secondary", wrap = true, grow = 1 },
-    text = { font = "GameFontHighlight", left = "tip.body", wrap = true },
-    note = { font = "GameFontHighlightSmall", left = "tip.dim", wrap = true },
-    foot = { font = "GameFontHighlightSmall", left = "tip.dim", wrap = true, gap = TIP_SEP, grow = 1 },
+    sub = { font = "GameFontHighlightSmall", left = "text.secondary", right = "text.secondary", grow = 1 },
+    text = { font = "GameFontHighlight", left = "tip.body" },
+    note = { font = "GameFontHighlightSmall", left = "tip.dim" },
+    foot = { font = "GameFontHighlightSmall", left = "tip.dim", gap = TIP_SEP, grow = 1 },
 }
 local TONES = { bad = "text.bad", good = "text.good", warn = "text.warn", dim = "tip.dim" }
 local Tip = {}
@@ -236,6 +236,15 @@ end
 local function HideKey(i)
     if tipKeys then tipKeys:Hide(i) end
 end
+local function Room(lead)
+    return TIP_MAXW * Kit.FontScale("GameFontHighlight", tipSized) - lead
+end
+local function Wrap(fs, fw, fh, room)
+    if fw <= room then return fw, fh end
+    fs:SetWordWrap(true)
+    fs:SetWidth(room)
+    return room, max(fs:GetStringHeight() or 0, fh * ceil(fw / room))
+end
 local function Measure(i, l, lead, w)
     local L, M, R = Pooled(tipLines, i), Pooled(tipMids, i), Pooled(tipRights, i)
     M:Hide()
@@ -247,12 +256,14 @@ local function Measure(i, l, lead, w)
             local m = { gap = l[3] and TIP_SECTION or 0, indent = 0 }
             local r, g, b = Tone(l[2])
             m.lw, m.h = Fill(L, l[1] or "", font, "LEFT", r, g, b)
+            m.lw, m.h = Wrap(L, m.lw, m.h, Room(lead))
             if m.lw + lead > w.wide then w.wide = m.lw + lead end
             return m
         end
         local m = { gap = l[5] and TIP_SECTION or 0, indent = 0 }
         m.lw, m.h = Fill(L, l[1] or "", font, "LEFT",
             l[2] or 1, l[3] or 1, l[4] or 1)
+        m.lw, m.h = Wrap(L, m.lw, m.h, Room(lead))
         if m.lw + lead > w.wide then w.wide = m.lw + lead end
         return m
     end
@@ -280,14 +291,7 @@ local function Measure(i, l, lead, w)
     if mid and not right then right, mid = mid, nil end
     local lead2 = m.indent + lead
     if not right then
-        local room = TIP_MAXW * Kit.FontScale("GameFontHighlight", tipSized) - lead2
-        if spec.wrap and m.lw > room then
-            local one = m.h
-            L:SetWordWrap(true)
-            L:SetWidth(room)
-            m.h = max(L:GetStringHeight() or 0, one * ceil(m.lw / room))
-            m.lw = room
-        end
+        m.lw, m.h = Wrap(L, m.lw, m.h, Room(lead2))
         if m.chip and m.chip.h > m.h then m.h = m.chip.h end
         if m.lw + lead2 > w.wide then w.wide = m.lw + lead2 end
         return m
@@ -297,17 +301,24 @@ local function Measure(i, l, lead, w)
     local grow = not spec.small and spec.grow or nil
     local tr, tg, tb = Tone(token)
     local rw, rh = Fill(R, right, font, "RIGHT", tr, tg, tb, grow)
-    if not m.head and not mid then
-        local room = TIP_MAXW * Kit.FontScale("GameFontHighlight", tipSized) - lead2
-        if m.lw + TIP_COL + rw > room then
-            local one = rh
-            R:SetJustifyH("LEFT")
-            if rw > room then
-                R:SetWordWrap(true)
-                R:SetWidth(room)
-                rh = max(R:GetStringHeight() or 0, one * ceil(rw / room))
-                rw = room
+    if not m.head then
+        local room = Room(lead2)
+        local mw = mid and Fill(M, mid, font, "RIGHT", tr, tg, tb, grow) or 0
+        if m.lw + TIP_COL + rw + (mid and mw + TIP_COL or 0) > room then
+            m.lw, m.h = Wrap(L, m.lw, m.h, room)
+            if mid then
+                rw, rh = Fill(R, mid, font, "RIGHT", tr, tg, tb, grow)
+                local bw, bh = Fill(M, right, font, "LEFT", tr, tg, tb, grow)
+                bw, bh = Wrap(M, bw, bh, room)
+                m.under, m.right, m.lh = true, true, max(m.h, rh)
+                m.h = m.lh + TIP_LINE + bh
+                if rw > w.span then w.span = rw end
+                if m.lw + lead2 > w.left then w.left = m.lw + lead2 end
+                if bw + lead2 > w.wide then w.wide = bw + lead2 end
+                return m
             end
+            R:SetJustifyH("LEFT")
+            rw, rh = Wrap(R, rw, rh, room)
             m.below, m.lh = true, m.h
             m.h = m.h + TIP_LINE + rh
             local need = max(m.lw, rw) + lead2
@@ -408,6 +419,9 @@ local function Layout(lines, icon, owner)
                 L:SetPoint("TOPLEFT", TIP_PAD + m.indent, y)
             end
             if i >= footFrom then footY[#footY + 1] = { i = i, x = TIP_PAD + m.indent, y = y, chip = chip } end
+            if m.under then
+                tipMids[i]:SetPoint("TOPLEFT", f, "TOPLEFT", TIP_PAD + m.indent, y - m.lh - TIP_LINE)
+            end
             if m.below then
                 tipRights[i]:SetPoint("TOPLEFT", f, "TOPLEFT", TIP_PAD + m.indent, y - m.lh - TIP_LINE)
             elseif m.right then

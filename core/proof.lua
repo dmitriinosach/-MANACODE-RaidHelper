@@ -559,6 +559,12 @@ local function DeathHit(hits, t)
     end
     return nil, nil
 end
+local function OneDeath(list, at)
+    for i = 1, #list do
+        if math.abs(list[i].t - at) < 0.01 then return { list[i] } end
+    end
+    return {}
+end
 function Proof.Clauses(ask)
     local out = {}
     if not (ask and ask.fight and ask.name) then return out end
@@ -568,6 +574,7 @@ function Proof.Clauses(ask)
     local view = ask.view or Proof.View()
     if ask.deaths then
         local list = p and p.deathInfo or {}
+        if ask.at then list = OneDeath(list, ask.at) end
         for i = 1, min(DEATHS_MAX, #list) do
             local d = list[i]
             local hit, ev = DeathHit(hits, d.t)
@@ -580,6 +587,7 @@ function Proof.Clauses(ask)
             end
             out[#out + 1] = Clause(view, fight, head, p, d, name)
         end
+        if ask.at then return out end
         for i = 1, #hits do
             if not DEATH_KINDS[hits[i].rule.kind] then HitTexts(fight, name, p, s, hits[i], out, view) end
         end
@@ -697,13 +705,13 @@ function Proof.Messages(ask)
     end
     return out
 end
-function Proof.Ask(fight, name, hits, test, deaths)
+function Proof.Ask(fight, name, hits, test, deaths, at)
     local list = {}
     for i = 1, #(hits or {}) do
         if test(hits[i]) then list[#list + 1] = hits[i] end
     end
     if #list == 0 and not deaths then return nil end
-    return { fight = fight, name = name, hits = list, deaths = deaths }
+    return { fight = fight, name = name, hits = list, deaths = deaths, at = deaths and at or nil }
 end
 function Proof.IsDeath(hit)
     return DEATH_KINDS[hit.rule.kind] == true

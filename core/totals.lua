@@ -19,7 +19,39 @@ function Totals.AbilityLine(out, id, name, amount, total)
 end
 function Totals.Begin(byName, owners, pets, fight)
     return { m = ns.Absorbs.New(), byName = byName, owners = owners, pets = pets,
-             from = fight.from, to = fight.to, last = fight.from, idle = 0, gaps = {} }
+             from = fight.from, to = fight.to, last = fight.from, idle = 0, gaps = {},
+             bite = fight.boss == ns.ENC.lanathel and { on = {}, snap = {} } or nil }
+end
+local BITE = { [70867] = true, [71473] = true, [71532] = true, [71533] = true }
+local BITE_OWN = { [70879] = true, [71525] = true, [71530] = true, [71531] = true }
+local function BiteAura(b, sub, srcName, dstName, dstGUID, id)
+    if not id then return end
+    if BITE[id] or BITE_OWN[id] then
+        if sub == "SPELL_AURA_REMOVED" then
+            b.on[dstName] = nil
+        elseif sub == "SPELL_AURA_APPLIED" or sub == "SPELL_AURA_REFRESH" then
+            b.on[dstName] = BITE[id] or nil
+        end
+        return
+    end
+    if not srcName or not dstGUID or (sub ~= "SPELL_AURA_APPLIED" and sub ~= "SPELL_AURA_REFRESH") then return end
+    if not b.on[srcName] and not next(b.snap) then return end
+    local key = srcName .. "|" .. dstGUID .. "|" .. id
+    if b.on[srcName] then
+        b.snap[key] = true
+    elseif b.snap[key] then
+        b.snap[key] = nil
+    end
+end
+function Totals.Bitten(t, who, srcName, dstGUID, id, periodic, cut)
+    local b = t.bite
+    if not b or srcName ~= who then return cut end
+    if periodic then
+        if not (dstGUID and id and next(b.snap) and b.snap[who .. "|" .. dstGUID .. "|" .. id]) then return cut end
+    elseif not b.on[who] then
+        return cut
+    end
+    return floor(cut / 2)
 end
 local function Caster(t, guid, name, flags)
     if name and t.byName[name] and flags and band(flags, F_PLAYER) > 0 then return name end
@@ -27,7 +59,8 @@ local function Caster(t, guid, name, flags)
     if owner and t.byName[owner] then return owner end
     return nil
 end
-function Totals.Aura(t, ts, sub, srcGUID, srcName, srcFlags, dstName, id, spell)
+function Totals.Aura(t, ts, sub, srcGUID, srcName, srcFlags, dstName, id, spell, dstGUID)
+    if t.bite then BiteAura(t.bite, sub, srcName, dstName, dstGUID, tonumber(id)) end
     if sub ~= "SPELL_AURA_APPLIED" and sub ~= "SPELL_AURA_REFRESH" and sub ~= "SPELL_AURA_REMOVED" then return end
     if not dstName or not t.byName[dstName] then return end
     local sid = tonumber(id)

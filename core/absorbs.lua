@@ -54,6 +54,7 @@ function Absorbs.New()
              names = {} }
 end
 local function Health(m, name)
+    if m.hp then return m.hp(name) end
     return ns.Streams.HealthAt(m, name, m.now)
 end
 local function MaxHp(m, name)
@@ -166,6 +167,7 @@ local function Credit(m, src, id, amount)
     end
     c.a = c.a + amount
     c.n = c.n + 1
+    if m.credit then m.credit(src, id, amount) end
 end
 local function Take(m, dst, v)
     local q = m.queued[dst]
@@ -177,7 +179,7 @@ local function Take(m, dst, v)
 end
 local function Evidence(m, dst, amountHit, absorbed)
     if m.passive[dst] or amountHit <= 0 then return false end
-    local class = ns.Encounters.ClassOf(dst)
+    local class = m.class and m.class(dst) or ns.Encounters.ClassOf(dst)
     local def = class and PASSIVE[class]
     if not def then return false end
     local share = absorbed / (amountHit + absorbed)

@@ -3,8 +3,8 @@ local floor = math.floor
 local abs = math.abs
 local format = string.format
 local tsort = table.sort
-local TOTALS_VERSION = 99
-local TOTALS_CODE = "048c6a9e9f"
+local TOTALS_VERSION = 101
+local TOTALS_CODE = "a44ba4a047"
 local TRASH_VERSION = 3
 local ABIL_KEEP = 10
 local TRASH_KEY = "#trash"
@@ -292,7 +292,7 @@ local function TrashPass(seg)
     for k = 1, #wins do
         for name in pairs(wins[k].players or {}) do known[name] = true end
     end
-    local part = ns.RaidPart.New(nil, ns.GetDB().pets or {}, known)
+    local part = ns.RaidPart.New(nil, ns.Store.SegPets(seg), known)
     part.fightAt = before
     local died = {}
     local lo = nil

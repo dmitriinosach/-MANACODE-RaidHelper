@@ -1,10 +1,13 @@
 local _, ns = ...
 local Waste = {}
 ns.Waste = Waste
+Waste.MIN = 3
 local SPLASH_WINDOW = 0.1
 local GRACE = 3
 local AUTO_SHOT = 75
 local VALKYR_GRACE = 4
+local CAST_WINDOW = 3
+local CHAN_PER_GCD = 1.5
 local NO_GUID = "0x0000000000000000"
 local SUBS = { SPELL_AURA_APPLIED = true, SPELL_AURA_REFRESH = true, SPELL_AURA_APPLIED_DOSE = true,
                SPELL_AURA_REMOVED = true }
@@ -12,6 +15,8 @@ local CASTS = { SPELL_CAST_START = true, SPELL_CAST_SUCCESS = true }
 local nukes
 local splashes
 local areas
+local execs
+local chans
 function Waste.Begin(s, fight)
     local st
     for i = 1, s.own do
@@ -19,7 +24,7 @@ function Waste.Begin(s, fight)
         if bd.kind == "waste" then
             st = st or { s = s, from = fight.from, boss = fight.boss, cfgs = {}, tk = {}, watch = {}, armed = false, emp = {}, lost = {},
                          casts = {}, applied = {}, splash = {}, who = {}, raw = {}, subs = SUBS, castSubs = CASTS,
-                         good = {}, bad = {}, fdmg = {} }
+                         good = {}, bad = {}, fdmg = {}, chan = {} }
             local c = { i = i, phase = bd.phase, useful = bd.useful, splash = bd.splashBad == true }
             local names = bd.names or (bd.useful and s.useful and s.useful.def.names) or {}
             for k = 1, #names do
@@ -39,10 +44,13 @@ function Waste.Begin(s, fight)
             st.cfgs[#st.cfgs + 1] = c
             st.raw[i] = {}
             st.bad[i] = {}
+            st.chan[i] = {}
         end
     end
     if st and not nukes then
         nukes, splashes, areas = ns.IdSet(ns.wasteNukes), ns.IdSet(ns.wasteSplash), ns.IdSet(ns.wasteArea)
+        execs = ns.IdSet(ns.wasteExec or {})
+        chans = ns.wasteChannel or {}
     end
     return st
 end
@@ -83,13 +91,15 @@ function Waste.Cast(st, ts, srcGUID, id, dstGUID)
         bySrc[id] = c
     end
     if dstGUID == NO_GUID then dstGUID = nil end
-    if dstGUID or ts ~= c.t then c.t, c.g = ts, dstGUID or false end
+    if dstGUID or ts ~= c.t then c.t, c.g, c.used = ts, dstGUID or false, nil end
 end
-local function Aimed(st, srcGUID, id, dstGUID)
+local function Aimed(st, ts, srcGUID, id, dstGUID)
     local bySrc = st.casts[srcGUID]
     local c = bySrc and bySrc[id]
-    if not c then return false end
-    return c.g == false or c.g == dstGUID
+    if not c or c.used or ts - c.t > CAST_WINDOW then return false end
+    if c.g ~= false and c.g ~= dstGUID then return false end
+    c.used = true
+    return true
 end
 local function Tally(m, who, id)
     local byWho = m[who]
@@ -117,27 +127,26 @@ function Waste.Aura(st, ts, sub, srcGUID, srcName, who, dstGUID, dstKey, sk, id)
         end
         return
     end
-    if not who or srcName ~= who or not srcGUID or not id or sub == "SPELL_AURA_REMOVED" or nukes[id] then return end
-    local aimed = Aimed(st, srcGUID, id, dstGUID)
-    local count = aimed and c and Idle(st, c, ts, dstGUID, dstKey) or false
-    if c then
-        local bySrc = st.applied[srcGUID]
-        if not bySrc then
-            bySrc = {}
-            st.applied[srcGUID] = bySrc
-        end
-        local byDst = bySrc[dstGUID]
-        if not byDst then
-            byDst = {}
-            bySrc[dstGUID] = byDst
-        end
-        byDst[id] = count
+    if not who or srcName ~= who or not srcGUID or not id or nukes[id] then return end
+    local bySrc = st.applied[srcGUID]
+    local byDst = bySrc and bySrc[dstGUID]
+    if sub == "SPELL_AURA_REMOVED" then
+        if byDst then byDst[id] = nil end
+        return
     end
-    if not aimed or sub == "SPELL_AURA_APPLIED_DOSE" then return end
-    local x = count and Tally(st.bad[c.i], who, id) or Tally(st.good, who, id)
-    x.n = x.n + 1
+    if sub == "SPELL_AURA_APPLIED_DOSE" and byDst and byDst[id] then return end
+    if not Aimed(st, ts, srcGUID, id, dstGUID) then return end
+    if not bySrc then
+        bySrc = {}
+        st.applied[srcGUID] = bySrc
+    end
+    if not byDst then
+        byDst = {}
+        bySrc[dstGUID] = byDst
+    end
+    byDst[id] = { bad = c and Idle(st, c, ts, dstGUID, dstKey) or false }
 end
-local function TargetAb(r, tn, key, amt, id)
+local function TargetAb(r, tn, key, amt, id, cast)
     local m = r.tab[tn]
     if not m then
         m = {}
@@ -149,8 +158,9 @@ local function TargetAb(r, tn, key, amt, id)
         m[key] = a
     end
     a.a, a.n = a.a + amt, a.n + 1
+    if cast then a.cast = (a.cast or 0) + 1 end
 end
-local function Credit(st, who, c, kind, ts, tn, key, amt, id)
+local function Credit(st, who, c, kind, ts, tn, key, amt, id, cast, net)
     local by = st.raw[c.i]
     local parts = by[who]
     if not parts then
@@ -159,14 +169,14 @@ local function Credit(st, who, c, kind, ts, tn, key, amt, id)
     end
     local r = parts[kind]
     if not r then
-        r = { amount = 0, hits = 0, first = ts, tgt = {}, tab = {} }
+        r = { amount = 0, net = 0, hits = 0, first = ts, tgt = {}, tab = {} }
         parts[kind] = r
     end
-    r.amount = r.amount + amt
+    r.amount, r.net = r.amount + amt, r.net + net
     r.hits = r.hits + 1
     if ts < r.first then r.first = ts end
     r.tgt[tn] = (r.tgt[tn] or 0) + amt
-    TargetAb(r, tn, key, amt, id)
+    TargetAb(r, tn, key, amt, id, cast)
 end
 local function TargetName(st, c, guid, key, name)
     local tn = name or "?"
@@ -179,13 +189,32 @@ local function TargetName(st, c, guid, key, name)
 end
 local function SplashEnd(st, srcGUID, e)
     if e.ok and e.amt > 0 and e.cfg then
-        Credit(st, st.who[srcGUID], e.cfg, "splash", e.t, e.tn, e.key, e.amt, e.id)
+        Credit(st, st.who[srcGUID], e.cfg, "splash", e.t, e.tn, e.key, e.amt, e.id, nil, e.net)
     end
-    e.ok, e.amt, e.cfg = false, 0, nil
+    e.ok, e.amt, e.net, e.cfg = false, 0, 0, nil
 end
-function Waste.Hit(st, who, ts, srcGUID, srcName, srcKey, dstGUID, dstKey, dstName, sk, spell, amount, dot, swing, id)
+function Waste.Hit(st, who, ts, srcGUID, srcName, srcKey, dstGUID, dstKey, dstName, sk, spell, amount, dot, swing, id, over)
     if not srcGUID or not dstGUID or srcName ~= who or swing or not id then return end
+    local net = amount - math.max(0, over or 0)
     local c = dstKey and st.tk[dstKey]
+    local chan = chans[id]
+    if chan and c and Idle(st, c, ts, dstGUID, dstKey) then
+        Credit(st, who, c, "chan", ts, TargetName(st, c, dstGUID, dstKey, dstName),
+            ns.SummaryAcc.AbKey(st.s, swing, srcName, who, spell, srcKey), amount, id, nil, net)
+        local by = st.chan[c.i]
+        local x = by[who]
+        if not x then
+            x = { ch = 0, ticks = 0 }
+            by[who] = x
+        end
+        local bySrc = st.casts[srcGUID]
+        local cc = bySrc and bySrc[chan]
+        local chT = cc and cc.t or -1
+        if x.chT ~= chT then x.chT, x.ch = chT, x.ch + 1 end
+        if x.t ~= ts then x.t, x.ticks = ts, x.ticks + 1 end
+        return
+    end
+    if chan and not (ns.wasteGcd and ns.wasteGcd[id]) then return end
     if not dot and id ~= AUTO_SHOT and not areas[id] and not splashes[id] and not Empty(st, ts, dstGUID, dstKey) then
         local m = st.fdmg[who]
         if not m then
@@ -200,24 +229,35 @@ function Waste.Hit(st, who, ts, srcGUID, srcName, srcKey, dstGUID, dstKey, dstNa
         x.n, x.amt = x.n + 1, x.amt + amount
     end
     if dot then
-        local bySrc = c and st.applied[srcGUID]
+        local bySrc = st.applied[srcGUID]
         local byDst = bySrc and bySrc[dstGUID]
-        if byDst and byDst[id] then
+        local rec = byDst and byDst[id]
+        if not rec then return end
+        local first = not rec.seen
+        rec.seen = true
+        local x
+        if rec.bad and c then
             Credit(st, who, c, "dot", ts, TargetName(st, c, dstGUID, dstKey, dstName),
-                ns.SummaryAcc.AbKey(st.s, swing, srcName, who, spell, srcKey), amount, id)
-            local x = Tally(st.bad[c.i], who, id)
-            x.amt = x.amt + amount
+                ns.SummaryAcc.AbKey(st.s, swing, srcName, who, spell, srcKey), amount, id, first, net)
+            x = Tally(st.bad[c.i], who, id)
         else
-            local m = st.good[who]
-            local x = m and m[id]
-            if x then x.amt = x.amt + amount end
+            x = Tally(st.good, who, id)
+        end
+        x.amt = x.amt + amount
+        if first then x.n = x.n + 1 end
+        return
+    end
+    if execs[id] then
+        if c and Idle(st, c, ts, dstGUID, dstKey) then
+            Credit(st, who, c, "exec", ts, TargetName(st, c, dstGUID, dstKey, dstName),
+                ns.SummaryAcc.AbKey(st.s, swing, srcName, who, spell, srcKey), amount, id, nil, net)
         end
         return
     end
     if areas[id] then
         if c and c.splash and Idle(st, c, ts, dstGUID, dstKey) then
             Credit(st, who, c, "splash", ts, TargetName(st, c, dstGUID, dstKey, dstName),
-                ns.SummaryAcc.AbKey(st.s, swing, srcName, who, spell, srcKey), amount, id)
+                ns.SummaryAcc.AbKey(st.s, swing, srcName, who, spell, srcKey), amount, id, nil, net)
         end
         return
     end
@@ -225,7 +265,7 @@ function Waste.Hit(st, who, ts, srcGUID, srcName, srcKey, dstGUID, dstKey, dstNa
     st.who[srcGUID] = who
     local e = st.splash[srcGUID]
     if not e then
-        e = { t = ts, ok = false, amt = 0 }
+        e = { t = ts, ok = false, amt = 0, net = 0 }
         st.splash[srcGUID] = e
     elseif ts - e.t > SPLASH_WINDOW then
         SplashEnd(st, srcGUID, e)
@@ -234,7 +274,7 @@ function Waste.Hit(st, who, ts, srcGUID, srcName, srcKey, dstGUID, dstKey, dstNa
     if not Empty(st, ts, dstGUID, dstKey) then
         e.ok = true
     elseif c.splash then
-        e.amt = e.amt + amount
+        e.amt, e.net = e.amt + amount, e.net + net
         e.cfg, e.tn, e.id = c, TargetName(st, c, dstGUID, dstKey, dstName), id
         e.key = ns.SummaryAcc.AbKey(st.s, swing, srcName, who, spell, srcKey)
     end
@@ -249,17 +289,18 @@ local function MergeTab(a, b)
         for key, r in pairs(m) do
             local x = to[key]
             if not x then
-                to[key] = { a = r.a, n = r.n, id = r.id }
+                to[key] = { a = r.a, n = r.n, id = r.id, cast = r.cast }
             else
                 x.a, x.n = x.a + r.a, x.n + r.n
+                if r.cast then x.cast = (x.cast or 0) + r.cast end
             end
         end
     end
 end
 local function Counted(p, parts)
-    if p.role == "tank" then return nil, nil end
-    if ns.IsMelee(p) == true then return parts.splash, nil end
-    return parts.dot, parts.splash
+    if p.role == "tank" then return nil, nil, nil, nil end
+    if ns.IsMelee(p) == true then return nil, parts.splash, parts.exec, nil end
+    return parts.dot, parts.splash, parts.exec, parts.chan
 end
 local function Put(s, block, b, c, who, r, from)
     if not r or r.amount <= 0 then return end
@@ -307,7 +348,7 @@ local function PerGcd(st, who)
     if not best then return nil end
     local x = st.fdmg[who][best]
     if x.amt <= 0 then return nil end
-    return x.amt / x.n * ((ns.wasteGcd and ns.wasteGcd[best]) or 1)
+    return math.floor(x.amt / x.n * ((ns.wasteGcd and ns.wasteGcd[best]) or 1) + 0.5)
 end
 local function GcdOf(st)
     local own, byClass = {}, {}
@@ -339,6 +380,27 @@ local function Lost(st, c, who, raid, gcd)
     end
     return math.floor(lost + 0.5), casts
 end
+local function PutAll(st, block, x)
+    local s, c, who, p, a, b, e, m = st.s, x.c, x.who, x.p, x.a, x.b, x.e, x.m
+    local bs = p.badges[c.i]
+    Put(s, block, bs, c, who, a, st.from)
+    Put(s, block, bs, c, who, b, st.from)
+    Put(s, block, bs, c, who, e, st.from)
+    Put(s, block, bs, c, who, m, st.from)
+    if bs.n == 0 then return end
+    if p.goodDmg and not c.useful and not ns.Totals.BossOnly(st.boss) then
+        local cut = (a and a.net or 0) + (b and b.net or 0) + (e and e.net or 0) + (m and m.net or 0)
+        cut = math.min(cut, p.goodDmg)
+        p.goodDmg, s.goodDmg = p.goodDmg - cut, s.goodDmg - cut
+    end
+    bs.lost, bs.casts = x.lost, x.casts > 0 and x.casts or nil
+    if not block then return end
+    block.lost = block.lost or {}
+    block.lost[who] = (block.lost[who] or 0) + x.lost
+    block.casts = block.casts or {}
+    block.casts[who] = (block.casts[who] or 0) + x.casts
+    block.lostTotal = (block.lostTotal or 0) + x.lost
+end
 function Waste.Finish(st)
     for guid, e in pairs(st.splash) do SplashEnd(st, guid, e) end
     local s = st.s
@@ -348,37 +410,34 @@ function Waste.Finish(st)
     end
     local raid = RaidAvg(st)
     local gcdOf = GcdOf(st)
+    local list, acts = {}, {}
     for k = 1, #st.cfgs do
         local c = st.cfgs[k]
         local skip = c.useful and (not s.useful or s.useful.rule ~= "hold")
         for who, parts in pairs(st.raw[c.i]) do
             local p = s.byName[who]
             if p and not skip then
-                local a, b = Counted(p, parts)
-                local bs = p.badges[c.i]
-                Put(s, block, bs, c, who, a, st.from)
-                Put(s, block, bs, c, who, b, st.from)
-                if bs.n > 0 and p.goodDmg and not c.useful and not ns.Totals.BossOnly(st.boss) then
-                    local cut = (a and a.amount or 0) + (b and b.amount or 0)
-                    cut = math.min(cut, p.goodDmg)
-                    p.goodDmg, s.goodDmg = p.goodDmg - cut, s.goodDmg - cut
+                local a, b, e, m = Counted(p, parts)
+                local lost, casts = 0, 0
+                local gcd = gcdOf(who, p.class)
+                if a then lost, casts = Lost(st, c, who, raid, gcd) end
+                if b then lost = lost + b.amount end
+                if e then
+                    lost, casts = lost + (gcd and e.hits * gcd or e.amount), casts + e.hits
                 end
-                if bs.n > 0 then
-                    local lost, casts = 0, 0
-                    if a and a == parts.dot then lost, casts = Lost(st, c, who, raid, gcdOf(who, p.class)) end
-                    local sp = parts.splash
-                    if sp and (a == sp or b == sp) then lost = lost + sp.amount end
-                    bs.lost, bs.casts = lost, casts > 0 and casts or nil
-                    if block then
-                        block.lost = block.lost or {}
-                        block.lost[who] = (block.lost[who] or 0) + lost
-                        block.casts = block.casts or {}
-                        block.casts[who] = (block.casts[who] or 0) + casts
-                        block.lostTotal = (block.lostTotal or 0) + lost
-                    end
+                local sr = m and st.chan[c.i][who]
+                if sr then
+                    lost = lost + (gcd and math.floor(sr.ticks / CHAN_PER_GCD * gcd + 0.5) or m.amount)
+                    casts = casts + sr.ch
                 end
+                acts[who] = (acts[who] or 0) + casts + (b and b.hits or 0)
+                list[#list + 1] = { c = c, who = who, p = p, a = a, b = b, e = e, m = m, lost = lost, casts = casts }
             end
         end
+    end
+    for k = 1, #list do
+        local x = list[k]
+        if acts[x.who] >= Waste.MIN then PutAll(st, block, x) end
     end
 end
 function Waste.LostOf(s, p)

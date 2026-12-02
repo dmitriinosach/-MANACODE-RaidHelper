@@ -86,7 +86,7 @@ function FC.New(fight)
     local db = ns.GetDB()
     return {
         fight = fight, from = fight.from, to = fight.to, players = fight.players or {},
-        bosses = ns.Index.BossKeys(fight), pets = db and db.pets or {}, owners = {},
+        bosses = ns.Index.BossKeys(fight), pets = ns.Store and ns.Store.Pets and ns.Store.Pets(fight) or db and db.pets or {}, owners = {},
         casts = casts, auras = auras, hits = Keyed(b.hits), keyDisp = KeyDispels(boss), skipIds = PhaseIds(boss),
         help = Keyed(FD.help), quiet = Keyed(FD.quiet), hero = Keyed(FD.hero), taunts = Keyed(FD.taunts), pre = Keyed(FD.pre), defs = defs, selfRez = selfRez,
         stone = acts and ns.SpellKey(acts.stone), stoneId = acts and acts.stoneId,

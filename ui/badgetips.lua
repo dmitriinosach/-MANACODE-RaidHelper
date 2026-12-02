@@ -8,6 +8,7 @@ local tsort = table.sort
 local TIMES = 8
 local LOST = { "dead", "veh", "mc" }
 local ABIL_TOP = 10
+local PET_TOP = 5
 local BLOCK_TOP = 5
 local REST_KEY = "#rest"
 local GLYPH = "|T%s:16:16:0:0:64:64:5:59:5:59|t "
@@ -220,27 +221,34 @@ local function ByAmount(a, b)
     if a.r.a ~= b.r.a then return a.r.a > b.r.a end
     return a.key < b.key
 end
-local function Abilities(out, own, pets, total, rest)
-    local list = {}
-    for key, r in pairs(own or {}) do
-        if r.a > 0 then list[#list + 1] = { key = key, r = r } end
-    end
-    for key, r in pairs(pets or {}) do
-        if r.a > 0 then list[#list + 1] = { key = key, r = r, pet = true } end
-    end
-    if #list == 0 then return end
+local function AbRows(out, list, top, total, rest)
     tsort(list, ByAmount)
-    for k = 1, min(ABIL_TOP, #list) do
+    for k = 1, min(top, #list) do
         local e, r = list[k], list[k].r
         local name = e.key == ns.Totals.MELEE_KEY and T("sum.ab.melee") or e.key
-        if e.pet then name = format(T("sum.ab.pet"), name) end
         local share = format(T("sum.ab.share"), Short(r.a), floor(r.a * 100 / max(1, total) + 0.5))
         local hits = r.c > 0 and format(T("sum.ab.crit"), r.n, floor(r.c * 100 / max(1, r.n) + 0.5))
             or format(T("sum.ab.hits"), r.n)
         Put(out, "sub", Glyph(r.id) .. name, hits, share)
     end
-    local more = max(0, #list - ABIL_TOP) + (rest and rest.n or 0)
+    local more = max(0, #list - top) + rest
     if more > 0 then Put(out, "sub", format(T("sum.ab.more"), more), nil, nil, "dim") end
+end
+local function Abilities(out, own, pets, total, rest)
+    local list, pl, psum = {}, {}, 0
+    for key, r in pairs(own or {}) do
+        if r.a > 0 then list[#list + 1] = { key = key, r = r } end
+    end
+    for key, r in pairs(pets or {}) do
+        if r.a > 0 then
+            pl[#pl + 1] = { key = key, r = r }
+            psum = psum + r.a
+        end
+    end
+    if #list > 0 then AbRows(out, list, ABIL_TOP, total, rest and rest.n or 0) end
+    if #pl == 0 then return end
+    Put(out, "row", T("sum.ab.pets"), format(T("sum.ab.share"), Short(psum), floor(psum * 100 / max(1, total) + 0.5)))
+    AbRows(out, pl, PET_TOP, total, 0)
 end
 function Tips.Combat(s, title, value, amount, heal)
     local out = {}
@@ -284,12 +292,15 @@ function Tips.Player(p, s)
         NoIdle(out, p.heal, s, true)
         Abilities(out, p.healBy, nil, p.heal, p.abRest)
     else
+        local waste = ns.Waste and ns.Waste.Of(s, p) or 0
         Put(out, "row", T("sum.tt.dmg"), Rate(p.dmg, sec), Short(p.dmg))
+        if waste > 0 then
+            Put(out, "sub", format(T("sum.tt.wasteof"), floor(waste * 100 / max(1, p.dmg) + 0.5)), Rate(waste, sec),
+                Short(waste), "bad")
+        end
         Put(out, "sub", T("sum.tt.boss"), Rate(p.bossDmg, sec), Short(p.bossDmg))
         if p.goodDmg then Put(out, "row", T("sum.tt.good"), Rate(p.goodDmg, sec), Short(p.goodDmg)) end
-        local waste = ns.Waste and ns.Waste.Of(s, p) or 0
         if waste > 0 then
-            Put(out, "row", T("sum.tt.waste"), Rate(waste, sec), Short(waste), "bad")
             local lost = ns.Waste.LostOf(s, p)
             Put(out, "row", T("sum.tt.wasteboss"), Rate(lost, sec), Short(lost), "bad")
         end
@@ -804,6 +815,7 @@ local function PartName(name)
     return name
 end
 local function AbHits(r)
+    if r.cast then return format(T("sum.ab.dotcasts"), r.cast, r.n) end
     local c = r.c or 0
     if c > 0 then return format(T("sum.ab.crit"), r.n, floor(c * 100 / max(1, r.n) + 0.5)) end
     return format(T("sum.ab.hits"), r.n)
@@ -1167,6 +1179,12 @@ function Tips.Hit(fight, hit, reason, row)
         local d = ns.Penalties.Limits(rule)[1]
         Put(out, "row", T("sum.tt.waste"), Short(info.amount or 0), nil, "bad")
         Put(out, "row", T("sum.tt.limit"), d and ns.Penalties.Unit(info.need or 0, d) or Short(info.need or 0), nil, "dim")
+        local s = info.who and ns.Summary and ns.Summary.Peek(fight)
+        local p = s and s.byName and s.byName[info.who]
+        for i = 1, p and s.own or 0 do
+            local b = p.badges[i]
+            if s.badges[i].kind == "waste" and b and b.n > 0 then Tips.WasteTargets(out, b.tgt, b.tab) end
+        end
     elseif info and info.need then
         local key = info.melee == nil and "sum.tt.needdps" or (info.melee and "sum.tt.needmelee" or "sum.tt.needranged")
         Put(out, "row", T(key), ns.Penalties.OfText(rule, info.melee == false and 2 or 1, info.amount or 0, info.need),

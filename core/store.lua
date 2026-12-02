@@ -96,6 +96,7 @@ function Store.Strip(seg)
     seg.chunks, seg.buf = {}, {}
     seg.actors, seg.spells, seg.strs = {}, {}, {}
     seg.hp, seg.pos, seg.mana, seg.maps = {}, {}, {}, {}
+    seg.pets = nil
     seg.bytes = 0
     local db = ns.GetDB()
     db.total = math.max(0, (db.total or 0) - (seg.n or 0))
@@ -164,6 +165,30 @@ local function FightSegs(fight)
     if fight.segs then return fight.segs end
     if fight.seg and fight.seg > 0 then return { fight.seg } end
     return {}
+end
+function Store.SegPets(seg)
+    local all = ns.GetDB().pets or {}
+    local own = seg and seg.pets
+    if not own then return all end
+    local out = setmetatable({}, { __index = all })
+    for g, who in pairs(own) do out[g] = who end
+    return out
+end
+function Store.Pets(fight)
+    local db = ns.GetDB()
+    local all = db.pets or {}
+    local list = fight and FightSegs(fight) or {}
+    if #list == 1 then return Store.SegPets(db.segments[list[1]]) end
+    local out
+    for k = 1, #list do
+        local s = db.segments[list[k]]
+        for g, who in pairs(s and s.pets or {}) do
+            out = out or {}
+            out[g] = who
+        end
+    end
+    if not out then return all end
+    return setmetatable(out, { __index = all })
 end
 function Store.Bare(fight)
     if not fight then return false end

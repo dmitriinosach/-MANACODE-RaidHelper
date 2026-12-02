@@ -573,7 +573,7 @@ local function PaintRaid(r, line)
     r.picked = on
     DelShade(r)
     if on then
-        local glow = r.glowFill or { grad = { dir = "VERTICAL", from = {}, to = {} }, blend = "ADD" }
+        local glow = r.glowFill or { grad = { dir = "VERTICAL", from = {}, to = {} } }
         r.glowFill = glow
         local lo, hi = glow.grad.from, glow.grad.to
         lo[1], lo[2], lo[3], lo[4] = cr, cg, cb, sel.glow[1]

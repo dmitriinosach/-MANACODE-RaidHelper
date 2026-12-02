@@ -1,10 +1,10 @@
 local ADDON, ns = ...
 local Kit = ns.Kit
 local PANEL_ART = "Interface\\AddOns\\" .. ADDON .. "\\art\\panel\\"
-function Kit.RoundTint(b, hot)
+function Kit.RoundTint(b, hot, on)
     b.hot = hot
     Kit.Tint(b.plate, hot and "button.bgHover" or "button.bg")
-    Kit.Tint(b.ring, hot and "button.borderHover" or "button.border")
+    Kit.Tint(b.ring, on and "window.grip" or ((hot and on == nil) and "button.borderHover" or "button.border"))
     Kit.Tint(b.icon, hot and "button.textHover" or "text.primary")
 end
 function Kit.RoundIcon(b, file)
@@ -16,8 +16,14 @@ function Kit.RoundIcon(b, file)
     b.ring:SetTexture(PANEL_ART .. "ring.tga")
     b.icon = b:CreateTexture(nil, "ARTWORK")
     b.icon:SetAllPoints()
+    b.file = file
     b.icon:SetTexture(PANEL_ART .. file .. ".tga")
     Kit.RoundTint(b, false)
+end
+function Kit.RoundIconFile(b, file)
+    if b.file == file then return end
+    b.file = file
+    b.icon:SetTexture(PANEL_ART .. file .. ".tga")
 end
 local CLASSES_TEX = "Interface\\Glues\\CharacterCreate\\UI-CharacterCreate-Classes"
 local CIRCLES_TEX = "Interface\\TargetingFrame\\UI-Classes-Circles"

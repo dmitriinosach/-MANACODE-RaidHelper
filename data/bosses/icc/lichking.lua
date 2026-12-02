@@ -43,7 +43,7 @@ ns.summaries[ns.ENC.lichking] = {
         { kind = "death", spells = { 72762 }, id = 73710, neutral = true, tip = "sum.b.defiledeath" },
         { kind = "waste", useful = true, splashBad = true, id = 71844, rule = "lich.waste", tip = "sum.b.waste.valkyr" },
         { kind = "waste", names = { 37695, 37698 }, phase = "p1", id = 70358, rule = "lich.waste", tip = "sum.b.waste.ghoul" },
-        { kind = "waste", names = { 37799, 39190 }, id = 70498, rule = "lich.waste", tip = "sum.b.waste.spirit" },
+        { kind = "waste", names = { 37799 }, id = 70498, rule = "lich.waste", tip = "sum.b.waste.spirit" },
     },
     blocks = {
         { kind = "taken", label = "sum.k.defile", spells = { 72762 } },

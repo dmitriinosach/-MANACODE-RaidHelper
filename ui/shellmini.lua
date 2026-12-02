@@ -1,44 +1,57 @@
 local _, ns = ...
 local format = string.format
 local floor = math.floor
+local ceil = math.ceil
 local max = math.max
 local min = math.min
 local Kit = ns.Kit
 local K = {}
 K.W, K.H = 280, 240
-K.MIN_W, K.MIN_H = 180, 120
+K.MIN_W, K.MIN_H = 180, 144
 K.MAX_W, K.MAX_H = 560, 600
 K.PAD = 8
 K.TITLEH = 20
 K.ROWH = 18
 K.GAP = 3
 K.WIDE_W = 400
-K.FRESH = 180
 K.FOOT = 8
 K.GRIP = 14
-K.LEADW = 30
+K.LEADW = 14
+K.LEADGAP = 4
+K.COLGAP = 6
 K.PCTW = 32
 K.VIEWPAD = 12
 K.PICK_ICON = 10
 K.PICK_MAX = 10
-K.BAR_A = 0.38
+K.BAR_A = 0.7
+K.BAR_DIM = 0.6
 K.TICK = 1
 K.SIZE_DRAW = 0.1
 K.RETRY = 3
 K.WHITE8 = "Interface\\Buttons\\WHITE8X8"
-K.VIEWS = { "faults", "dps", "hps", "deaths", "targets", "rolls" }
-K.KNOWN = { faults = true, dps = true, hps = true, deaths = true, targets = true, rolls = true }
+K.VIEWS = { "faults", "dps", "hps", "taken", "deaths", "ff", "targets", "rolls" }
+K.KNOWN = { faults = true, dps = true, hps = true, taken = true, deaths = true, ff = true, targets = true, rolls = true }
 K.RATE = { dps = true, hps = true }
-K.VIEW_ICON = { faults = "gp", dps = "dps", hps = "hps", deaths = "death", targets = "target", rolls = "dice" }
+K.LIVE = { dps = true, hps = true, taken = true, ff = true }
+K.DRILL = { dps = true, hps = true, taken = true }
+K.AB_SUM = { dps = { "sum.tt.dmg", "sum.s.dps" }, hps = { "sum.tt.heal", "sum.s.hps" },
+    taken = { "mini.taken.total", "mini.taken.rate" } }
+K.VIEW_ICON = { faults = "gp", dps = "dps", hps = "hps", taken = "taken", deaths = "death", ff = "ff", targets = "target",
+    rolls = "dice" }
 K.RAID = "raid"
-K.MORE_W = 260
 K.NAME_MIN = 64
 K.CHAT_SIZE = 18
-K.TAB = 24
-K.TABGAP = 4
+K.TAB = 22
+K.TABGAP = 2
+K.OUT = 3
+K.SUB_MIN = 48
 K.CORNER = 18
 K.CORNERGAP = 3
-K.TOP0 = K.PAD + K.TAB + K.GAP
+K.CORNERX = 6
+K.LIFT = 2
+K.STRIPPAD = 4
+K.STRIPGAP = 6
+K.STRIPH = 4
 K.NAMEGAP = 6
 K.CHAINGAP = 4
 K.TITLE_MIN = 60
@@ -46,18 +59,26 @@ K.PENS_PART = 0.5
 local Mini = {}
 ns.ShellMini = Mini
 local frame, titleText, subText, head, restore, close, grip, chat, give, pickBtn, clearBtn, prevBtn, nextBtn
+local strip
+local gauge
+local amtw, ratew = 44, 44
+local leadWs = {}
+local subTip = {}
+local topItems
 local bar
 local titleh, rowh, leadw, pctw = K.TITLEH, K.ROWH, K.LEADW, K.PCTW
-local headY
-local rowTop = K.TOP0 + K.TITLEH + K.GAP
+local top0 = K.PAD + K.TITLEH + K.GAP
+local rowTop = top0
 local seatTop
 local chainMask
 local older, newer
 local navFight, navPick, navList, navN, navLive
 local ft
 local fts = {}
-local rollSeen = 0
-local viewBtns = {}
+local modeText
+local dpsBtn, dpsArrow
+local tabs = {}
+local railSide, railPer
 local rows
 local pool
 local list = {}
@@ -71,14 +92,14 @@ local asked
 local tries = 0
 local pickKey
 local pickRef
+local drill
 local raidShown, raidSum
 local raidMemo = {}
 local sizing, sizedAt = false, 0
 local fullSeen
 local seenTop
+local topN
 local wasCombat = false
-local phase = 0
-local manualPhase = -1
 local rollPens
 local classes = {}
 local function Saved()
@@ -91,6 +112,15 @@ local function View()
     local v = Saved().view
     if not K.KNOWN[v or ""] then v = "dps" end
     return v
+end
+local function DpsMode()
+    local m = Saved().dpsMode
+    if not ns.MiniRows.DPS_MODE[m or ""] then m = "good" end
+    return m
+end
+local function Drills()
+    local view = View()
+    return K.DRILL[view] and not (view == "dps" and DpsMode() == "waste") or false
 end
 local function Num(v)
     if type(v) == "number" and v == v then return v end
@@ -116,10 +146,6 @@ local function Calm()
 end
 local function Key(f)
     return tostring(f.boss) .. "|" .. floor(f.from or 0)
-end
-local function TopStamp(f)
-    local state = f.killed and "killed" or (f.wipe and "wipe" or "open")
-    return Key(f) .. "|" .. state
 end
 local function Find(fights, key)
     for i = 1, #fights do
@@ -161,28 +187,64 @@ local function OpenFull(f, who, t)
     if not ns.Shell then return end
     if ns.ShellNav then ns.ShellNav.Run(OpenNow, f, who, t) else OpenNow(f, who, t) end
 end
+local function DeathAsk(e)
+    local f = e.fight
+    if not (e.death and f and e.who and e.at and ns.Proof and ns.ProofView) then return nil end
+    local s = ns.Summary.Peek(f, true)
+    if not s then return nil end
+    local pens = ns.Penalties and ns.Penalties.Evaluate(s, f, ns.Ledger and ns.Ledger.Key() or "gp") or {}
+    return ns.Proof.Ask(f, e.who, pens[e.who], ns.Proof.IsDeath, true, e.at)
+end
 local function RowEnter(self)
     local e = self.e
     if not e or not ns.Tip then return end
     local lines = e.lines or (e.tip and e.tip(e.a, e.b, e.c, e.d))
-    if lines and #lines > 0 then ns.Tip.Show(self, lines) end
+    self.proof = DeathAsk(e)
+    if self.proof then
+        self.lines = lines or {}
+        ns.ProofView.Enter(self, ns.Tip.Show)
+    elseif lines and #lines > 0 then
+        ns.Tip.Show(self, lines)
+    end
     local f = e.fight
     if not (e.at and f and ns.DeathPreviewView) or (ns.Store and ns.Store.Bare and ns.Store.Bare(f)) then return end
     self.fight, self.at, self.who, self.preview = f, e.at, e.who, true
     ns.DeathPreviewView.Enter(self)
 end
 local TipHide = Kit.HideLines
-local function RowLeave()
+local function RowLeave(self)
     TipHide()
+    if self and self.proof and ns.ProofView then ns.ProofView.Leave(self) end
     if ns.DeathPreviewView then ns.DeathPreviewView.Leave() end
+end
+local function Drill(who)
+    drill = who
+    pool.offset = 0
+    Mini.Rebuild()
 end
 local function RowClick(self, button)
     local e = self.e
     if not e or e.kind == "note" or e.kind == "roll" then return end
+    if e.death and IsControlKeyDown() then
+        self.proof = DeathAsk(e)
+        if self.proof and ns.ProofView.Click(self, button or "LeftButton") then return end
+    end
     local f = e.fight or fight
     local whole = raidSum ~= nil
+    if e.back or (e.ab and button == "RightButton") then
+        Drill(nil)
+        return
+    end
+    if e.ab then
+        if live then OpenFull(nil) else OpenFull(fight, e.who) end
+        return
+    end
+    if button ~= "RightButton" and Drills() and not whole and e.who and not IsShiftKeyDown() then
+        Drill(e.who)
+        return
+    end
     if button == "RightButton" then
-        local one = e.at ~= nil or (K.RATE[View()] and not whole)
+        local one = e.at ~= nil or ((K.DRILL[View()] or View() == "ff") and not whole)
         if not live and f and e.who and one and ns.GPList then ns.GPList.ManualMenu(f, e.who) end
         return
     end
@@ -209,7 +271,9 @@ local function SeatRow(r, k)
     r:SetPoint("TOPLEFT", frame, "TOPLEFT", K.PAD, y)
     r:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -K.PAD, y)
     r.lead:SetWidth(leadw)
+    r.leadW = leadw
     r.pct:SetWidth(pctw)
+    r.amt:SetWidth(amtw)
     r.laid = nil
 end
 local function NewRow(k)
@@ -231,7 +295,7 @@ local function NewRow(k)
     r.bar:SetAlpha(K.BAR_A)
     r.lead = Kit.Str(r, "GameFontHighlightSmall")
     r.lead:SetPoint("LEFT", r, "LEFT", 2, 0)
-    r.lead:SetJustifyH("LEFT")
+    r.lead:SetJustifyH("RIGHT")
     r.pct = Kit.Str(r, "GameFontHighlightSmall")
     r.pct:SetPoint("RIGHT", r, "RIGHT", -2, 0)
     r.pct:SetJustifyH("RIGHT")
@@ -239,8 +303,14 @@ local function NewRow(k)
     r.val:SetPoint("RIGHT", r.pct, "LEFT", -4, 0)
     r.val:SetJustifyH("RIGHT")
     r.val:SetWordWrap(false)
+    r.amt = Kit.Str(r, "GameFontHighlightSmall")
+    r.amt:SetPoint("RIGHT", r.val, "LEFT", -K.COLGAP, 0)
+    r.amt:SetJustifyH("RIGHT")
+    r.amt:SetWordWrap(false)
+    Kit.Text(r.amt, "text.bright")
+    r.amt:Hide()
     r.name = Kit.Str(r, "GameFontHighlightSmall")
-    r.name:SetPoint("LEFT", r.lead, "RIGHT", 0, 0)
+    r.name:SetPoint("LEFT", r.lead, "RIGHT", K.LEADGAP, 0)
     r.name:SetPoint("RIGHT", r.val, "LEFT", -4, 0)
     r.name:SetJustifyH("LEFT")
     r.name:SetWordWrap(false)
@@ -249,12 +319,12 @@ local function NewRow(k)
 end
 local function RoundEnter(b)
     b.hovered = true
-    Kit.RoundTint(b, true)
+    Kit.RoundTint(b, true, b.active)
     Kit.TipShow(b)
 end
 local function RoundLeave(b)
     b.hovered = false
-    Kit.RoundTint(b, b.active)
+    Kit.RoundTint(b, b.active, b.active)
     Kit.TipHide()
 end
 local function RoundClick(b)
@@ -286,46 +356,95 @@ local function RowChat(r)
     r.chat = b
     return b
 end
+local function RowProof(r)
+    local b = Kit.ChatButton(r, K.CHAT_SIZE)
+    b:SetPoint("RIGHT", r, "RIGHT", -2, 0)
+    b.onEnter = function(self)
+        local ask = r.e and DeathAsk(r.e)
+        if ask then ns.Tip.Show(self, ns.ProofView.Lines(ask)) end
+    end
+    b.onLeave = function() ns.Tip.Hide() end
+    b.onClick = function(self, button)
+        if button == "RightButton" then
+            ns.ProofView.Menu(self)
+            return
+        end
+        ns.Tip.Hide()
+        local ask = r.e and DeathAsk(r.e)
+        if ask then ns.Proof.Send(ask) end
+    end
+    r.proofBtn = b
+    return b
+end
 local function PaintRow(r, e)
     r.e = e
     local note = e.kind == "note"
+    local fill = e.fill or 0
+    local wide = frame:GetWidth()
     Put(r.lead, e.lead or "")
-    Kit.Text(r.lead, "text.note")
-    if r.laid ~= e.kind then
-        r.laid = e.kind
+    Kit.Text(r.lead, fill > 0 and "text.primary" or "text.note")
+    if r.leadW ~= leadw then
+        r.leadW = leadw
+        r.lead:SetWidth(leadw)
+    end
+    local rate = e.rate
+    local three = rate ~= nil and wide - K.PAD * 2 - leadw - amtw - ratew - pctw - K.LEADGAP - K.COLGAP - 10 >= K.NAME_MIN
+    local lay = e.kind .. (rate and (three and "3" or "2") or "")
+    if r.laid ~= lay then
+        r.laid = lay
         r.name:ClearAllPoints()
         if note or e.kind == "head" or e.kind == "roll" then
             r.name:SetPoint("LEFT", r, "LEFT", 2, 0)
         else
-            r.name:SetPoint("LEFT", r.lead, "RIGHT", 0, 0)
+            r.name:SetPoint("LEFT", r.lead, "RIGHT", K.LEADGAP, 0)
         end
-        r.name:SetPoint("RIGHT", note and r or r.val, note and "RIGHT" or "LEFT", -4, 0)
+        if note then
+            r.name:SetPoint("RIGHT", r, "RIGHT", -4, 0)
+        else
+            r.name:SetPoint("RIGHT", three and r.amt or r.val, "LEFT", -4, 0)
+        end
+        if three then r.amt:Show() else r.amt:Hide() end
     end
+    if three then Put(r.amt, e.amt or "") end
     Put(r.name, e.left or "")
+    local fill = e.fill or 0
     if e.kind == "head" then
         Kit.Text(r.name, "text.title")
+    elseif fill > 0 then
+        Kit.Text(r.name, "text.bright")
     elseif e.class then
         Kit.ClassText(r.name, e.class)
     else
         Kit.Text(r.name, e.tone or "text.primary")
     end
-    local wide = frame:GetWidth()
-    local val = e.val or ""
-    if e.more and wide >= K.MORE_W then val = val .. " " .. e.more end
-    Put(r.val, val)
-    local vw = 0
+    Put(r.val, rate or e.val or "")
+    local vw = rate and ratew or 0
     if e.at then
         if r.valW ~= 0 then r.val:SetWidth(0) r.valW = 0 end
-        local room = wide - K.PAD * 2 - leadw - pctw - 8 - K.NAME_MIN
+        local room = wide - K.PAD * 2 - leadw - K.LEADGAP - pctw - 8 - K.NAME_MIN - (e.death and K.CHAT_SIZE + 2 or 0)
         if r.val:GetStringWidth() > room then vw = max(40, floor(room)) end
     end
     if r.valW ~= vw then
         r.valW = vw
         r.val:SetWidth(vw)
     end
-    Kit.Text(r.val, e.kind == "head" and "text.title" or (e.valTone or "text.secondary"))
+    Kit.Text(r.val, e.kind == "head" and "text.title" or (e.valTone or (fill > 0 and "text.bright" or "text.secondary")))
     Put(r.pct, e.pct or "")
-    Kit.Text(r.pct, e.pctTone or "text.note")
+    Kit.Text(r.pct, e.pctTone or (fill > 0 and "text.secondary" or "text.note"))
+    local proof = e.death and ns.ProofView ~= nil
+    local off = proof and -(K.CHAT_SIZE + 4) or -2
+    if r.pctOff ~= off then
+        r.pctOff = off
+        r.pct:ClearAllPoints()
+        r.pct:SetPoint("RIGHT", r, "RIGHT", off, 0)
+    end
+    if proof then
+        local b = r.proofBtn or RowProof(r)
+        Kit.PlateSize(b, min(rowh - 2, K.CHAT_SIZE))
+        b:Show()
+    elseif r.proofBtn then
+        r.proofBtn:Hide()
+    end
     if e.chat then
         local b = r.chat or RowChat(r)
         Kit.PlateSize(b, min(rowh - 2, K.CHAT_SIZE))
@@ -333,9 +452,9 @@ local function PaintRow(r, e)
     elseif r.chat then
         r.chat:Hide()
     end
-    local fill = e.fill or 0
     if fill > 0 then
-        r.bar:SetVertexColor(ns.GPList.ClassRGB(e.class))
+        local cr, cg, cb = ns.GPList.ClassRGB(e.class)
+        r.bar:SetVertexColor(cr * K.BAR_DIM, cg * K.BAR_DIM, cb * K.BAR_DIM)
         r.bar:SetWidth(max(1, (frame:GetWidth() - K.PAD * 2) * min(1, fill)))
         r.bar:Show()
     else
@@ -408,33 +527,20 @@ local function Neighbors()
 end
 local function Chain()
     local mask = (give:IsShown() and 1 or 0) + (clearBtn:IsShown() and 2 or 0) + (chat:IsShown() and 4 or 0)
-        + (subText:IsShown() and 8 or 0) + (nextBtn:IsShown() and 16 or 0) + (pickBtn:IsShown() and 32 or 0)
     if mask == chainMask then return end
     chainMask = mask
-    local items = { give, clearBtn, chat, subText, nextBtn, prevBtn }
     local prev
-    for i = 1, #items do
-        local it = items[i]
-        if it:IsShown() then
+    for i = 1, #topItems do
+        local it = topItems[i]
+        if it == subText or it:IsShown() then
             it:ClearAllPoints()
             if prev then
-                it:SetPoint("RIGHT", prev, "LEFT", it == prevBtn and 0 or -K.CHAINGAP, 0)
+                it:SetPoint("RIGHT", prev, "LEFT", -K.CHAINGAP, 0)
             else
-                it:SetPoint("RIGHT", head, "RIGHT", 0, 0)
+                it:SetPoint("RIGHT", bar, "RIGHT", it == subText and -2 or 0, 0)
             end
             prev = it
         end
-    end
-    titleText:ClearAllPoints()
-    if pickBtn:IsShown() then
-        titleText:SetPoint("LEFT", pickBtn, "RIGHT", 2, 0)
-    else
-        titleText:SetPoint("LEFT", head, "LEFT", 2, 0)
-    end
-    if prev then
-        titleText:SetPoint("RIGHT", prev, "LEFT", -K.NAMEGAP, 0)
-    else
-        titleText:SetPoint("RIGHT", head, "RIGHT", -2, 0)
     end
 end
 local function PaintHead()
@@ -445,11 +551,9 @@ local function PaintHead()
         if ns.RollPen.Count() > 0 then clearBtn:Enable() else clearBtn:Disable() end
     end
     Shown(clearBtn, rolls)
-    Shown(chat, K.RATE[view] or rolls)
-    Shown(subText, (K.RATE[view] or view == "deaths") and (subText.miniText or "") ~= "")
-    Shown(pickBtn, not rolls)
-    Shown(prevBtn, not rolls)
-    Shown(nextBtn, not rolls)
+    Shown(chat, K.RATE[view] or rolls or view == "deaths")
+    Shown(subText, (K.DRILL[view] or view == "deaths" or view == "ff" or rolls) and (subText.miniText or "") ~= "")
+    Shown(strip, not rolls)
     if on then
         give.text:SetText(ns.GPList.AllText(model))
         give:SetWidth(floor(give.text:GetStringWidth() + K.VIEWPAD + 0.5))
@@ -464,14 +568,20 @@ local function PaintHead()
     end
     Chain()
 end
-local function PlaceHead(y)
-    if y ~= headY then
-        headY = y
-        head:ClearAllPoints()
-        head:SetPoint("TOPLEFT", frame, "TOPLEFT", K.PAD, -y)
-        head:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -K.PAD, -y)
+local function PlaceRows(y)
+    local len = 1
+    for i = 1, #list do
+        local l = list[i].lead
+        if l and #l > len then len = #l end
     end
-    rowTop = y + titleh + K.GAP
+    local lw = leadWs[len]
+    if not lw then
+        gauge:SetText(string.rep("0", len))
+        lw = floor(gauge:GetStringWidth() + 0.5) + 2
+        leadWs[len] = lw
+    end
+    leadw = lw
+    rowTop = y
     if seatTop ~= rowTop then
         seatTop = rowTop
         for k = 1, #rows do SeatRow(rows[k], k) end
@@ -480,7 +590,7 @@ end
 local function PlaceRolls()
     if not rollPens then rollPens = ns.Badges.Detail(frame, nil, true) end
     local h = frame:GetHeight()
-    local room = min(floor((h - K.TOP0 - K.FOOT) * K.PENS_PART), h - K.TOP0 - K.FOOT - titleh - K.GAP * 2 - rowh * 2)
+    local room = min(floor((h - top0 - K.FOOT) * K.PENS_PART), h - top0 - K.FOOT - K.GAP - rowh * 2)
     local offset = rollPens.offset or 0
     local raid, alt = ns.RollPen.Here()
     if rollPens.raid ~= raid or rollPens.alt ~= alt then offset = 0 end
@@ -489,19 +599,19 @@ local function PlaceRolls()
     rollPens:SetModel(ns.FaultsRoll.SummaryModel(raid, alt))
     rollPens.offset = offset
     rollPens:ClearAllPoints()
-    rollPens:SetPoint("TOPLEFT", frame, "TOPLEFT", K.PAD, -K.TOP0)
+    rollPens:SetPoint("TOPLEFT", frame, "TOPLEFT", K.PAD, -top0)
     local used = rollPens:Layout(frame:GetWidth() - K.PAD * 2)
     rollPens:Redraw()
     rollPens:Show()
-    return K.TOP0 + used + K.GAP
+    return top0 + used + K.GAP
 end
 function Mini.Draw()
     if not frame then return end
     if View() == "rolls" then
-        PlaceHead(PlaceRolls())
+        PlaceRows(PlaceRolls())
     else
         if rollPens then rollPens:Hide() end
-        PlaceHead(K.TOP0)
+        PlaceRows(top0)
     end
     PaintHead()
     local n = Slots()
@@ -517,6 +627,13 @@ end
 local function Title(text, sub)
     Put(titleText, text)
     Put(subText, sub or "")
+end
+local function Totals(total, rate, heal)
+    local sum, per = ns.Short(total), ns.Rate(rate)
+    local key = heal and "sum.tt.heal" or "mini.dps." .. DpsMode() .. ".sum"
+    subTip[1] = { kind = "row", left = ns.T(key), right = sum }
+    subTip[2] = { kind = "row", left = ns.T(heal and "sum.s.hps" or "sum.s.dps"), right = per }
+    return sum .. "  " .. per
 end
 local function Outcome(f)
     return Kit.Hex(f.killed and "sem.win" or "sem.wipe") .. ns.T(f.killed and "fl.win" or "fl.wipe") .. "|r"
@@ -598,22 +715,114 @@ local function Chosen(fights)
     end
     return fights[1]
 end
+local function AbTotals(total, sec, view)
+    local sum, per = ns.Short(total), ns.Rate(total / max(1, sec))
+    local keys = K.AB_SUM[view]
+    subTip[1] = { kind = "row", left = drill .. ": " .. ns.T(keys[1]), right = sum }
+    subTip[2] = { kind = "row", left = ns.T(keys[2]), right = per }
+    return sum .. "  " .. per
+end
+local function TakenTotal(total, sec)
+    local sum, per = ns.Short(total), ns.Rate(total / max(1, sec))
+    subTip[1] = { kind = "row", left = ns.T("mini.taken.total"), right = sum }
+    subTip[2] = { kind = "row", left = ns.T("mini.taken.rate"), right = per }
+    return sum .. "  " .. per
+end
 local function LiveRows(heal)
     local M = ns.Meter
-    if not (M and next(heal and M.heals or M.who)) then return false end
-    local sec, rate = ns.MiniRows.Live(list, ClassOf, heal)
-    Title(format(ns.T("mini.live"), ns.Clock(sec)), ns.Rate(rate))
+    local by = M and (heal and M.heals or ns.MiniRows.LiveBy(DpsMode()))
+    if not (by and next(by)) then return false end
+    local tanks = heal and ns.MiniRows.Tanks(fight and ns.Summary.Peek(fight, true), true) or nil
+    if drill then
+        local sec = max(1, M.FightTime())
+        local total
+        if heal then
+            total = ns.MiniRows.HealDrill(list, drill, ClassOf(drill), M.healAb[drill], nil, sec, M.healTo[drill], tanks)
+        else
+            total = ns.MiniRows.Abilities(list, drill, ClassOf(drill), M.whoAb[drill], nil, nil, sec)
+        end
+        Title(format(ns.T("mini.live"), ns.Clock(sec)), AbTotals(total, sec, heal and "hps" or "dps"))
+        return true
+    end
+    local sec, rate, total = ns.MiniRows.Live(list, ClassOf, heal, DpsMode(), tanks)
+    Title(format(ns.T("mini.live"), ns.Clock(sec)), Totals(total, rate, heal))
     return true
+end
+local function FriendlyTotal(total)
+    local sum = ns.Short(total)
+    subTip[1] = { kind = "row", left = ns.T("mini.ff.total"), right = sum }
+    return sum
+end
+local function LiveFriendly()
+    local M = ns.Meter
+    if not (M and M.ff) then return false end
+    local total = ns.MiniRows.Friendly(list, { by = M.ff, ab = M.ffAb, id = M.ffId, to = M.ffTo }, ClassOf)
+    Title(format(ns.T("mini.live"), ns.Clock(max(1, M.FightTime()))), FriendlyTotal(total))
+    return true
+end
+local function LiveTaken()
+    local M = ns.Meter
+    if not (M and M.taken) then return false end
+    local sec = max(1, M.FightTime())
+    local clock = format(ns.T("mini.live"), ns.Clock(sec))
+    if drill then
+        local total = ns.MiniRows.Abilities(list, drill, ClassOf(drill), M.takenAb[drill], nil, nil, sec)
+        Title(clock, AbTotals(total, sec, "taken"))
+        return true
+    end
+    local total = ns.MiniRows.Taken(list, { by = M.taken, ab = M.takenAb, from = M.takenFrom }, ClassOf, sec)
+    Title(clock, TakenTotal(total, sec))
+    return true
+end
+local function LiveView()
+    local view = View()
+    if view == "ff" then return LiveFriendly() end
+    if view == "taken" then return LiveTaken() end
+    return LiveRows(view == "hps")
 end
 local function FightRows(f, s)
     local view = View()
     local sub
-    if K.RATE[view] then
-        sub = ns.Rate(ns.MiniRows.Dps(list, s, view == "hps"))
+    if K.RATE[view] and drill then
+        local heal = view == "hps"
+        local p = s.byName and s.byName[drill]
+        local own = p and (heal and p.healBy or p.dmgBy)
+        local rest = p and ((p.role == "heal") == heal) and p.abRest or nil
+        local sec = ns.Totals.Time(s)
+        local total
+        if heal then
+            local inc = ns.Incoming.Of(f, Again)
+            local note = not inc and ns.T("sum.busy") or inc.bare and ns.T("mini.bare") or nil
+            total = ns.MiniRows.HealDrill(list, drill, p and p.class or ClassOf(drill), own, rest, sec,
+                inc and inc.healed.to[drill], ns.MiniRows.Tanks(s), s, note)
+        else
+            total = ns.MiniRows.Abilities(list, drill, p and p.class or ClassOf(drill), own, p and p.petBy or nil, rest, sec)
+        end
+        sub = AbTotals(total, sec, view)
+    elseif K.RATE[view] then
+        local heal = view == "hps"
+        local inc = heal and ns.Incoming.Of(f, Again) or nil
+        local rate, total = ns.MiniRows.Dps(list, s, heal, DpsMode(), inc and inc.healed, heal and ns.MiniRows.Tanks(s) or nil)
+        sub = Totals(total, rate, heal)
     elseif view == "deaths" then
         sub = ns.MiniRows.Deaths(list, f, s)
+        subTip[1] = { kind = "row", left = ns.T("mini.view.deaths"), right = sub }
     elseif view == "targets" then
         ns.MiniRows.Targets(list, f, s)
+    elseif view == "ff" or view == "taken" then
+        local inc = ns.Incoming.Of(f, Again)
+        local sec = ns.Totals.Time(s)
+        if not inc then
+            Only(ns.T("sum.busy"))
+        elseif inc.bare then
+            Only(ns.T("mini.bare"))
+        elseif view == "ff" then
+            sub = FriendlyTotal(ns.MiniRows.Friendly(list, inc.ff, ClassOf))
+        elseif drill then
+            sub = AbTotals(ns.MiniRows.Abilities(list, drill, ClassOf(drill), inc.taken.ab[drill], nil, nil, sec), sec, "taken")
+        else
+            sub = TakenTotal(ns.MiniRows.Taken(list, inc.taken, ClassOf, sec), sec)
+        end
     else
         model = ns.GPList and ns.GPList.Build(f, s) or nil
         if not model then Only(ns.T("gpmini.none")) end
@@ -636,12 +845,15 @@ local function RaidRows(ref)
         m.raid, m.gen, m.n, m.last, m.sum = raid, gen, #fights, fights[#fights], sum
     end
     raidShown, raidSum = raid, sum
+    drill = nil
     local view = View()
     local sub
     if K.RATE[view] then
-        sub = ns.Rate(R.Dps(list, sum, view == "hps"))
+        local rate, total = R.Dps(list, sum, view == "hps", DpsMode())
+        sub = Totals(total, rate, view == "hps")
     elseif view == "deaths" then
         sub = R.RaidDeaths(list, sum, FightTitle)
+        subTip[1] = { kind = "row", left = ns.T("mini.view.deaths"), right = sub }
     else
         Only(ns.T("mini.raid.only"))
     end
@@ -661,16 +873,23 @@ local function RollRows()
             lines = FR.SoftTip(t.who) }
     end
     if not throws[1] then Only(ns.T("roll.throws.empty")) end
-    Title(format(ns.T("roll.throws"), #throws))
+    Title("", format(ns.T("roll.throws"), #throws))
+end
+local function Newer()
+    local M = ns.Meter
+    return topN ~= nil and M ~= nil and M.FightN ~= nil and M.FightN() > topN
 end
 local function WantLive()
     local M = ns.Meter
-    return K.RATE[View()] and pickKey == nil and M ~= nil and M.Fighting() or false
+    local view = View()
+    if view == "dps" and DpsMode() == "waste" then return false end
+    return K.LIVE[view] and pickKey == nil and M ~= nil and (M.Fighting() or Newer()) or false
 end
 function Mini.Rebuild()
     if not frame then return end
     dirty = false
     wipe(list)
+    wipe(subTip)
     model, raidSum = nil, nil
     if pickKey ~= K.RAID then wipe(raidMemo) end
     if View() == "rolls" then
@@ -679,7 +898,7 @@ function Mini.Rebuild()
         Mini.Draw()
         return
     end
-    live = WantLive() and LiveRows(View() == "hps")
+    live = WantLive() and LiveView()
     if live then
         fight = nil
         Mini.Draw()
@@ -722,26 +941,61 @@ function Mini.Rebuild()
     end
     Mini.Draw()
 end
-local function SetOn(b, on)
-    b.active = on
-    Kit.RoundTint(b, on or b.hovered)
-end
 local function PaintTabs(key)
-    for i = 1, #K.VIEWS do SetOn(viewBtns[K.VIEWS[i]], K.VIEWS[i] == key) end
-    if K.RATE[key] or key == "rolls" then
-        chat.tip = ns.T(key == "rolls" and "roll.report.tip" or (key == "hps" and "report.tip.heal" or "report.tip"))
+    for i = 1, #K.VIEWS do
+        local k = K.VIEWS[i]
+        local b = tabs[k]
+        local on = k == key
+        if b.active ~= on then
+            b.active = on
+            Kit.RoundTint(b, on or b.hovered, on)
+        end
+    end
+    local dps = key == "dps"
+    Put(modeText, ns.T(dps and "mini.dps." .. DpsMode() or "mini.view." .. key))
+    Shown(dpsBtn, dps)
+    Shown(dpsArrow, dps)
+    if dps then dpsBtn:SetWidth(floor(modeText:GetStringWidth() + 0.5) + dpsArrow:GetWidth() + 4) end
+    if K.RATE[key] or key == "rolls" or key == "deaths" then
+        chat.tip = ns.T(key == "rolls" and "roll.report.tip" or key == "deaths" and "report.tip.deaths"
+            or (key == "hps" and "report.tip.heal" or "report.tip"))
     end
 end
-local function SetView(key, auto)
-    if not auto then manualPhase = phase end
+local function PlaceRail()
+    local n, step = #K.VIEWS, K.TAB + K.TABGAP
+    if not tabs[K.VIEWS[n]] then return end
+    local cols = ceil(n / max(1, floor((frame:GetHeight() + K.TABGAP) / step)))
+    local per = ceil(n / cols)
+    local reach = K.OUT + cols * step
+    local l, r, edge = frame:GetLeft(), frame:GetRight(), UIParent:GetRight()
+    local side = "LEFT"
+    if l and r and edge and l < reach and r + reach <= edge then side = "RIGHT" end
+    if side == railSide and per == railPer then return end
+    railSide, railPer = side, per
+    local left = side == "LEFT"
+    for i = 1, n do
+        local b = tabs[K.VIEWS[i]]
+        local x = K.OUT + floor((i - 1) / per) * step
+        local y = -((i - 1) % per) * step
+        b:ClearAllPoints()
+        if left then
+            b:SetPoint("TOPRIGHT", frame, "TOPLEFT", -x, y)
+        else
+            b:SetPoint("TOPLEFT", frame, "TOPRIGHT", x, y)
+        end
+        b.tipAnchor = left and "ANCHOR_LEFT" or "ANCHOR_RIGHT"
+    end
+end
+local function SetView(key)
     Saved().view = key
+    drill = nil
     pool.offset = 0
     PaintTabs(key)
     if key == "faults" and ns.Panel and ns.Panel.SetAlert then ns.Panel.SetAlert("gp", false) end
     Mini.Rebuild()
 end
 function Mini.SetView(key)
-    if frame and frame:IsShown() and K.KNOWN[key] then SetView(key, key == View()) end
+    if frame and frame:IsShown() and K.KNOWN[key] then SetView(key) end
 end
 function Mini.View()
     return View()
@@ -755,40 +1009,20 @@ local function Watch()
     local combat = Fighting()
     if combat ~= wasCombat then
         wasCombat = combat
-        phase = phase + 1
-        if combat and pickKey == nil then
-            if not K.RATE[View()] then SetView("dps", true) end
-            dirty = true
-        end
+        dirty = true
     end
     local E = ns.Encounters
     local top = E and E.Ready() and E.Fights()[1]
     if not top then return end
-    local k = TopStamp(top)
-    if seenTop == nil then seenTop = (time() - (top.to or 0) > K.FRESH) and k or false end
-    if combat or k == seenTop then return end
-    if pickKey ~= nil or not (GetNumRaidMembers() > 0 and ns.Raid.IsLead()) then
-        seenTop = k
-        return
-    end
-    local s = Ask(top)
-    if not s then return end
+    local k = Key(top)
+    if k == seenTop then return end
     seenTop = k
-    if manualPhase == phase then return end
-    local m = ns.GPList and ns.GPList.Build(top, s)
-    if not (m and m.pending > 0) then return end
-    SetView("faults", true)
+    local M = ns.Meter
+    topN = M and M.FightN and M.FightN() or 0
+    dirty = true
 end
 local function Rolled()
-    local n = ns.RollPen.Count()
-    local grew = n > rollSeen
-    rollSeen = n
-    if not (frame and frame:IsShown()) then return end
-    if View() == "rolls" then
-        Mini.Rebuild()
-    elseif grew and Calm() and manualPhase ~= phase then
-        SetView("rolls", true)
-    end
+    if frame and frame:IsShown() and View() == "rolls" then Mini.Rebuild() end
 end
 local function Tick(self, elapsed)
     acc = acc + elapsed
@@ -796,7 +1030,8 @@ local function Tick(self, elapsed)
     acc = 0
     Watch()
     local M = ns.Meter
-    if WantLive() and next(View() == "hps" and M.heals or M.who) then
+    local view = View()
+    if WantLive() and (view == "ff" or view == "taken" or next(view == "hps" and M.heals or ns.MiniRows.LiveBy(DpsMode()))) then
         Mini.Rebuild()
         return
     end
@@ -805,13 +1040,11 @@ local function Tick(self, elapsed)
 end
 local function Choose(f)
     pickKey = f and Key(f) or nil
-    manualPhase = phase
     pool.offset, asked = 0, nil
     Mini.Rebuild()
 end
 local function ChooseRaid(ref)
     pickKey, pickRef = K.RAID, ref and Key(ref) or nil
-    manualPhase = phase
     pool.offset, asked = 0, nil
     Mini.Rebuild()
 end
@@ -832,16 +1065,19 @@ local function Step(step)
         Choose(newer)
     end
 end
-local function PickMenu(self)
+local function PickMenu()
+    if Kit.MenuOpenAt(head) then
+        Kit.SelectClose()
+        return
+    end
     local E = ns.Encounters
     local fights = E and E.Ready() and E.Fights() or {}
     local ref = fight or fights[1]
     local spot = ref and ns.FightTree and ns.FightTree.Spot(ref)
     local raid = spot and spot.raid
-    local items = { { text = ns.T("mini.pick"), isTitle = true } }
-    items[2] = { text = ns.T("mini.current"), checked = pickKey == nil, func = function() Choose(nil) end }
+    local items = { { text = ns.T("mini.current"), selected = pickKey == nil, func = function() Choose(nil) end } }
     if raid then
-        items[3] = { text = ns.T("mini.raid"), checked = pickKey == K.RAID, func = function() ChooseRaid(ref) end }
+        items[2] = { text = ns.T("mini.raid"), selected = pickKey == K.RAID, func = function() ChooseRaid(ref) end }
     end
     local n = 0
     for i = 1, #fights do
@@ -850,14 +1086,73 @@ local function PickMenu(self)
         if not raid or (sp and sp.raid == raid) then
             n = n + 1
             if n > K.PICK_MAX then break end
-            items[#items + 1] = { text = PickLabel(f), checked = pickKey == Key(f), func = function() Choose(f) end }
+            items[#items + 1] = { text = PickLabel(f), selected = pickKey == Key(f), func = function() Choose(f) end }
         end
     end
     TipHide()
-    Kit.Menu(items, self)
+    Kit.Menu(items, head)
+end
+local function ModeLines(n, mode)
+    local R, rows, sec, head = ns.MiniRows, {}, 1, nil
+    local label = ns.T("mini.dps." .. mode .. ".sum")
+    if live then
+        local M = ns.Meter
+        for who, v in pairs(R.LiveBy(mode) or {}) do
+            if v > 0 then rows[#rows + 1] = { who = who, v = v } end
+        end
+        sec = M.FightTime()
+        head = format(ns.T("report.head.mode.live"), label, ns.Clock(sec))
+    else
+        local s = raidSum or (fight and ns.Summary.Peek(fight))
+        if not s then return {} end
+        for i = 1, #s.players do
+            local p = s.players[i]
+            local v = R.DmgOf(p, s, mode)
+            if v > 0 then rows[#rows + 1] = { who = p.name, v = v } end
+        end
+        sec = ns.Totals.Time(s)
+        if raidSum then
+            head = format(ns.T("report.head.mode.raid"), label, raidSum.n, ns.Clock(raidSum.dur))
+        else
+            head = format(ns.T("report.head.mode"), label, ns.EncName(fight.boss),
+                ns.T(fight.killed and "report.kill" or "report.wipe"), ns.Clock(s.dur))
+        end
+    end
+    return ns.ChatReport.Lines(head, sec, rows, n)
+end
+local function DeathCount(dead, tail)
+    if tail > 0 then return format(ns.T("report.deaths.tail"), dead, tail) end
+    return tostring(dead)
+end
+local function DeathLines(n)
+    local R, C = ns.MiniRows, ns.ChatReport
+    local out = { "" }
+    local dead, tail = 0, 0
+    if raidSum then
+        local left = n
+        for i = 1, #raidSum.parts do
+            local part = raidSum.parts[i]
+            local head = #out + 1
+            out[head] = C.Fit("— " .. C.Plain(FightTitle(part.fight)))
+            local added, d, t = R.DeathChat(out, part.fight, part.s, left)
+            left, dead, tail = left - added, dead + d, tail + t
+            if added == 0 then out[head] = nil end
+        end
+        out[1] = format(ns.T("report.head.deaths"), ns.T("mini.raid"), DeathCount(dead, tail))
+        return out
+    end
+    local s = fight and ns.Summary.Peek(fight)
+    if not s then return {} end
+    local _
+    _, dead, tail = R.DeathChat(out, fight, s, n)
+    out[1] = C.Fit(format(ns.T("report.head.deaths"), C.Plain(FightTitle(fight)), DeathCount(dead, tail)))
+    return out
 end
 local function ReportLines(n)
+    if View() == "deaths" then return DeathLines(n) end
     local heal = View() == "hps"
+    local mode = not heal and DpsMode() or "good"
+    if mode ~= "good" then return ModeLines(n, mode) end
     if live then return ns.ChatReport.Live(n, heal) end
     if raidSum then
         local rows = {}
@@ -884,46 +1179,56 @@ function Mini.SavePlace()
         frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", p.x, p.y)
     end
     p.w, p.h = floor(frame:GetWidth() + 0.5), floor(frame:GetHeight() + 0.5)
+    PlaceRail()
 end
-local function HeadEnter(self)
+local function HeadEnter()
+    head.hot = true
+    Kit.Text(titleText, "button.textHover")
+end
+local function HeadLeave()
+    head.hot = false
+    Kit.Text(titleText, "text.title")
+end
+local function BarEnter(self, foot)
     if not ns.Tip then return end
-    local lines = { { kind = "head", left = titleText.miniText or "" } }
-    if live then lines[#lines + 1] = { kind = "text", left = ns.T("mini.head.live") } end
-    lines[#lines + 1] = { kind = "foot", key = "lmb", left = ns.T(live and "mini.head.live.act" or "mini.head.tip") }
+    local key = View()
+    local lines = { { kind = "head", left = ns.T("mini.view." .. key) } }
+    for i = 1, #subTip do lines[#lines + 1] = subTip[i] end
+    lines[#lines + 1] = { kind = "text", left = ns.T("mini.view." .. key .. ".tip") }
+    if foot then lines[#lines + 1] = { kind = "foot", key = "lmb", left = ns.T(foot) } end
     ns.Tip.Show(self, lines)
 end
-local function RowButton(kind)
-    local b = Kit.Button(frame, nil, kind)
+local function RowButton(kind, parent)
+    local b = Kit.Button(parent or frame, nil, kind)
     Kit.RoundButton(b)
     Kit.ExactSize(b)
     Kit.Bind(b.text, "GameFontNormalSmall")
     b.tipAnchor = "ANCHOR_TOP"
     return b
 end
+local function Measure(text)
+    gauge:SetText(text)
+    return floor(gauge:GetStringWidth() + 0.5)
+end
 local function Dims()
     titleh, rowh = Kit.FontGrow(K.TITLEH), Kit.FontGrow(K.ROWH)
-    leadw, pctw = Kit.FontGrow(K.LEADW), Kit.FontGrow(K.PCTW)
-    headY, seatTop, chainMask = nil, nil, nil
+    pctw = Kit.FontGrow(K.PCTW)
+    amtw, ratew = Measure(ns.Short(888880000)) + 2, Measure(ns.Rate(888880)) + 2
+    wipe(leadWs)
+    top0 = K.PAD + titleh + K.GAP
+    seatTop, chainMask = nil, nil
 end
 local function Size(b, w)
     b:SetWidth(w or floor(b.text:GetStringWidth() + K.VIEWPAD + 0.5))
     b:SetHeight(titleh)
 end
 local function Seat()
-    for i = 1, #K.VIEWS do
-        local b = viewBtns[K.VIEWS[i]]
-        b:ClearAllPoints()
-        b:SetPoint("TOPLEFT", frame, "TOPLEFT", K.PAD + (i - 1) * (K.TAB + K.TABGAP), -K.PAD)
-    end
-    local cy = -(K.PAD + (K.TAB - K.CORNER) / 2)
+    bar:SetHeight(titleh)
+    local sh = titleh + K.STRIPH
+    strip:SetHeight(sh)
     close:ClearAllPoints()
-    close:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -K.PAD, cy)
-    restore:ClearAllPoints()
-    restore:SetPoint("RIGHT", close, "LEFT", -K.CORNERGAP, 0)
-    bar:ClearAllPoints()
-    bar:SetPoint("TOPLEFT", viewBtns[K.VIEWS[#K.VIEWS]], "TOPRIGHT", 0, 0)
-    bar:SetPoint("BOTTOMRIGHT", restore, "BOTTOMLEFT", 0, -(K.TAB - K.CORNER) / 2)
-    head:SetHeight(titleh)
+    close:SetPoint("BOTTOMRIGHT", frame, "TOPRIGHT", -K.CORNERX, K.LIFT + floor((sh - K.CORNER) / 2))
+    frame:SetClampRectInsets(0, 0, K.LIFT + sh, 0)
     Size(give)
     Size(clearBtn)
     Size(prevBtn, titleh)
@@ -935,25 +1240,107 @@ local function Seat()
     pickBtn.icon:SetHeight(ps)
     pickBtn:SetWidth(ps + 6)
     pickBtn:SetHeight(ps + 6)
-    local topW = K.PAD * 2 + #K.VIEWS * K.TAB + (#K.VIEWS - 1) * K.TABGAP + K.NAMEGAP + K.CORNER * 2 + K.CORNERGAP
-    local rowW = K.PAD * 2 + pickBtn:GetWidth() + K.TITLE_MIN + K.NAMEGAP + prevBtn:GetWidth() * 2
-        + max(give:GetWidth(), clearBtn:GetWidth() + chat:GetWidth()) + K.CHAINGAP * 2
-    local minW = min(K.MAX_W, max(K.MIN_W, topW, rowW))
-    local minH = min(K.MAX_H, max(K.MIN_H, K.TOP0 + titleh + K.GAP + K.FOOT + rowh * 4 + 14))
+    local chatW = chat:GetWidth() + K.CHAINGAP
+    local right = {
+        dps = amtw + ratew + 8 + chatW, hps = amtw + ratew + 8 + chatW,
+        faults = give:GetWidth() + Kit.FontGrow(30),
+        deaths = Measure(format(ns.T("mini.deaths.tail"), 88, 88)),
+        ff = Measure(ns.Short(888888)),
+        taken = amtw + ratew + 8,
+        rolls = Measure(format(ns.T("roll.throws"), 888)) + chatW + clearBtn:GetWidth() + K.CHAINGAP,
+    }
+    local topW = 0
+    local was = modeText:GetText()
+    for i = 1, #K.VIEWS do
+        local key = K.VIEWS[i]
+        modeText:SetText(ns.T("mini.view." .. key))
+        topW = max(topW, floor(modeText:GetStringWidth() + 0.5) + (right[key] or 0))
+    end
+    local ps0 = Kit.FontGrow(K.PICK_ICON)
+    dpsArrow.icon:SetWidth(ps0)
+    dpsArrow.icon:SetHeight(ps0)
+    dpsArrow:SetWidth(ps0 + 6)
+    dpsArrow:SetHeight(ps0 + 6)
+    dpsBtn:SetHeight(titleh)
+    local modes = ns.MiniRows.DPS_MODES
+    for i = 1, #modes do
+        modeText:SetText(ns.T("mini.dps." .. modes[i]))
+        topW = max(topW, floor(modeText:GetStringWidth() + 0.5) + dpsArrow:GetWidth() + 4 + right.dps)
+    end
+    modeText:SetText(was)
+    if View() == "dps" then dpsBtn:SetWidth(floor(modeText:GetStringWidth() + 0.5) + dpsArrow:GetWidth() + 4) end
+    topW = K.PAD * 2 + 4 + K.NAMEGAP + topW
+    local stripW = K.STRIPPAD * 2 + pickBtn:GetWidth() + K.TITLE_MIN + K.NAMEGAP + prevBtn:GetWidth() * 2
+        + K.STRIPGAP + K.CORNER * 2 + K.CORNERGAP + K.CORNERX
+    local minW = min(K.MAX_W, max(K.MIN_W, topW, stripW))
+    local rail = #K.VIEWS * (K.TAB + K.TABGAP) - K.TABGAP
+    local minH = min(K.MAX_H, max(K.MIN_H, rail, top0 + K.FOOT + rowh * 4 + 14))
     frame:SetMinResize(minW, minH)
     if frame:GetWidth() < minW then frame:SetWidth(minW) end
     if frame:GetHeight() < minH then frame:SetHeight(minH) end
+    PlaceRail()
+end
+local function TabClick(b)
+    if not b.active then SetView(b.key) end
 end
 local function BuildTabs()
     for i = 1, #K.VIEWS do
         local key = K.VIEWS[i]
-        local label = "mini.view." .. key
         local b = Round(frame, K.VIEW_ICON[key], K.TAB)
-        b.tipTitle = ns.T(label)
-        b.tip = ns.T(label .. ".tip")
-        b.onClick = function() SetView(key) end
-        viewBtns[key] = b
+        b.key = key
+        b.tipTitle = ns.T("mini.view." .. key)
+        b.tip = ns.T("mini.view." .. key .. ".tip")
+        b.onClick = TabClick
+        tabs[key] = b
     end
+end
+local function SetDpsMode(m)
+    if m == DpsMode() then return end
+    Saved().dpsMode = m
+    drill = nil
+    pool.offset = 0
+    PaintTabs(View())
+    Mini.Rebuild()
+end
+local function DpsMenu()
+    if Kit.MenuOpenAt(dpsBtn) then
+        Kit.SelectClose()
+        return
+    end
+    local items, modes, now = { { text = ns.T("mini.dps.pick"), isTitle = true } }, ns.MiniRows.DPS_MODES, DpsMode()
+    for i = 1, #modes do
+        local m = modes[i]
+        items[#items + 1] = { text = ns.T("mini.dps." .. m), tip = ns.T("mini.dps." .. m .. ".tip"), selected = m == now,
+            func = function() SetDpsMode(m) end }
+    end
+    TipHide()
+    Kit.Menu(items, dpsBtn)
+end
+local function BuildDpsMode()
+    dpsBtn = CreateFrame("Button", nil, bar)
+    dpsBtn:SetPoint("LEFT", bar, "LEFT", 0, 0)
+    dpsBtn:SetFrameLevel(bar:GetFrameLevel() + 2)
+    dpsBtn:SetHeight(K.TITLEH)
+    dpsBtn:SetWidth(K.TITLEH)
+    dpsBtn:RegisterForDrag("LeftButton")
+    dpsBtn:SetScript("OnDragStart", function() frame:StartMoving() end)
+    dpsBtn:SetScript("OnDragStop", function() Mini.SavePlace() end)
+    dpsBtn:SetScript("OnClick", DpsMenu)
+    dpsBtn:SetScript("OnEnter", function(self)
+        Kit.Text(modeText, "button.textHover")
+        BarEnter(self, "mini.dps.pick")
+    end)
+    dpsBtn:SetScript("OnLeave", function()
+        Kit.Text(modeText, "text.title")
+        TipHide()
+    end)
+    dpsArrow = Kit.IconButton(bar, nil, K.PICK_ICON)
+    Kit.Arrow(dpsArrow.icon, false)
+    dpsArrow:SetPoint("LEFT", modeText, "RIGHT", 0, 0)
+    dpsArrow:SetFrameLevel(bar:GetFrameLevel() + 3)
+    dpsArrow:EnableMouse(false)
+    dpsBtn:Hide()
+    dpsArrow:Hide()
 end
 local function BuildWin()
     close = Round(frame, "close", K.CORNER)
@@ -964,16 +1351,29 @@ local function BuildWin()
     restore = Round(frame, "expand", K.CORNER)
     restore.tipTitle = ns.T("kit.strip.restore")
     restore.tip = ns.T("mini.restore.tip")
-    restore.onClick = function() if ns.Shell then ns.Shell.Open() end end
+    restore.onClick = function()
+        if raidSum then OpenRaid() else OpenFull(not live and fight or nil) end
+    end
+    restore:SetPoint("RIGHT", close, "LEFT", -K.CORNERGAP, 0)
     bar = CreateFrame("Button", nil, frame)
+    bar:SetPoint("TOPLEFT", frame, "TOPLEFT", K.PAD, -K.PAD)
+    bar:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -K.PAD, -K.PAD)
     bar:EnableMouse(true)
     bar:RegisterForDrag("LeftButton")
     bar:SetScript("OnDragStart", function() frame:StartMoving() end)
     bar:SetScript("OnDragStop", function() Mini.SavePlace() end)
     bar:SetScript("OnDoubleClick", function() restore.onClick(restore) end)
+    bar:SetScript("OnEnter", function(self) BarEnter(self) end)
+    bar:SetScript("OnLeave", TipHide)
+    modeText = Kit.Str(bar, "GameFontNormal")
+    modeText:SetPoint("LEFT", bar, "LEFT", 2, 0)
+    modeText:SetJustifyH("LEFT")
+    modeText:SetWordWrap(false)
+    Kit.Text(modeText, "text.title")
+    BuildDpsMode()
 end
 local function NavButton(label, tip, step)
-    local b = RowButton("quiet")
+    local b = RowButton(nil, strip)
     b.text:SetText(label)
     b.tipTitle = ns.T(tip)
     b.onClick = function() Step(step) end
@@ -982,17 +1382,40 @@ end
 local function BuildHead()
     BuildTabs()
     BuildWin()
-    head = CreateFrame("Button", nil, frame)
+    strip = CreateFrame("Frame", nil, frame)
+    strip:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", 0, K.LIFT)
+    strip:SetPoint("BOTTOMRIGHT", frame, "TOPRIGHT", -(K.CORNERX + K.CORNER * 2 + K.CORNERGAP + K.STRIPGAP), K.LIFT)
+    Kit.Skin(strip, "pop")
+    head = CreateFrame("Button", nil, strip)
+    head:SetPoint("TOPLEFT", strip, "TOPLEFT", K.STRIPPAD, 0)
+    head:SetPoint("BOTTOMRIGHT", strip, "BOTTOMRIGHT", -K.STRIPPAD, 0)
     head:EnableMouse(true)
     head:RegisterForDrag("LeftButton")
     head:SetScript("OnDragStart", function() frame:StartMoving() end)
     head:SetScript("OnDragStop", function() Mini.SavePlace() end)
     head:SetScript("OnEnter", HeadEnter)
-    head:SetScript("OnLeave", TipHide)
-    head:SetScript("OnClick", function()
-        if raidSum then OpenRaid() else OpenFull(not live and fight or nil) end
-    end)
+    head:SetScript("OnLeave", HeadLeave)
+    head:SetScript("OnClick", PickMenu)
     local level = head:GetFrameLevel() + 2
+    pickBtn = Kit.IconButton(strip, nil, K.PICK_ICON)
+    Kit.Arrow(pickBtn.icon, false)
+    pickBtn:SetPoint("LEFT", head, "LEFT", 0, 0)
+    pickBtn:SetFrameLevel(level)
+    pickBtn:EnableMouse(false)
+    pickBtn.onClick = PickMenu
+    prevBtn = NavButton("<", "fl.nav.prev", -1)
+    nextBtn = NavButton(">", "fl.nav.next", 1)
+    prevBtn:SetFrameLevel(level)
+    nextBtn:SetFrameLevel(level)
+    nextBtn:SetPoint("RIGHT", head, "RIGHT", 0, 0)
+    prevBtn:SetPoint("RIGHT", nextBtn, "LEFT", 0, 0)
+    titleText = Kit.Str(head, "GameFontNormalSmall")
+    Kit.Text(titleText, "text.title")
+    titleText:SetJustifyH("LEFT")
+    titleText:SetWordWrap(false)
+    titleText:SetPoint("LEFT", pickBtn, "RIGHT", 2, 0)
+    titleText:SetPoint("RIGHT", prevBtn, "LEFT", -K.NAMEGAP, 0)
+    level = bar:GetFrameLevel() + 2
     chat = Kit.ChatButton(frame, K.CHAT_SIZE)
     chat:SetFrameLevel(level)
     chat.tip = ns.T("report.tip")
@@ -1000,22 +1423,11 @@ local function BuildHead()
         if View() == "rolls" then
             ns.RollPen.Report()
         elseif ns.ProofView then
-            local heal = View() == "hps"
-            ns.ProofView.ReportMenu(self, ReportLines, heal and "report.menu.heal" or nil, nil, heal and "report.none.heal" or nil)
+            local heal, deaths = View() == "hps", View() == "deaths"
+            ns.ProofView.ReportMenu(self, ReportLines, heal and "report.menu.heal" or deaths and "report.menu.deaths" or nil,
+                nil, heal and "report.none.heal" or deaths and "report.none.deaths" or nil)
         end
     end
-    pickBtn = Kit.IconButton(frame, nil, K.PICK_ICON)
-    Kit.Arrow(pickBtn.icon, false)
-    pickBtn:SetPoint("LEFT", head, "LEFT", 0, 0)
-    pickBtn:SetFrameLevel(level)
-    pickBtn.tipTitle = ns.T("mini.pick")
-    pickBtn.tip = ns.T("mini.pick.tip")
-    pickBtn.tipAnchor = "ANCHOR_TOP"
-    pickBtn.onClick = PickMenu
-    prevBtn = NavButton("<", "fl.nav.prev", -1)
-    nextBtn = NavButton(">", "fl.nav.next", 1)
-    prevBtn:SetFrameLevel(level)
-    nextBtn:SetFrameLevel(level)
     give = RowButton("main")
     give.text:SetText(ns.T("gpmini.all"))
     give:SetFrameLevel(level)
@@ -1031,13 +1443,10 @@ local function BuildHead()
     clearBtn.tip = ns.T("roll.clear.tip")
     clearBtn.onClick = function() ns.RollPen.Clear() end
     clearBtn:Hide()
-    subText = Kit.Str(head, "GameFontHighlightSmall")
+    subText = Kit.Str(bar, "GameFontHighlightSmall")
     subText:SetJustifyH("RIGHT")
     Kit.Text(subText, "sem.stat.dps")
-    titleText = Kit.Str(head, "GameFontNormalSmall")
-    Kit.Text(titleText, "text.title")
-    titleText:SetJustifyH("LEFT")
-    titleText:SetWordWrap(false)
+    topItems = { give, clearBtn, chat, subText }
 end
 local function BuildGrip()
     grip = Kit.Grip(frame, K.GRIP)
@@ -1057,6 +1466,18 @@ local function BuildGrip()
         if was then Mini.Draw() end
     end
 end
+local function Hold()
+    local M = ns.Meter
+    if not (M and M.Want and M.Split) then return end
+    local _, kind = GetInstanceInfo()
+    local on = kind == "raid" or (frame ~= nil and frame:IsShown())
+    M.Want("mini", on)
+    M.Split(on)
+end
+local zone = CreateFrame("Frame")
+zone:RegisterEvent("PLAYER_ENTERING_WORLD")
+zone:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+zone:SetScript("OnEvent", Hold)
 local function Build()
     local p = Saved()
     frame = CreateFrame("Frame", "HTP_FailWatchShellMini", UIParent)
@@ -1081,27 +1502,22 @@ local function Build()
             if now - sizedAt < K.SIZE_DRAW then return end
             sizedAt = now
         end
+        PlaceRail()
         Mini.Draw()
     end)
-    frame:SetScript("OnShow", function()
-        if ns.Meter then
-            ns.Meter.Want("mini", true)
-            ns.Meter.Split(true)
-        end
-    end)
+    frame:SetScript("OnShow", Hold)
     frame:SetScript("OnHide", function()
         Mini.SavePlace()
         TipHide()
         Kit.SelectClose()
-        if ns.Meter then
-            ns.Meter.Split(false)
-            ns.Meter.Want("mini", false)
-        end
+        Hold()
     end)
     frame:SetScript("OnUpdate", ns.Prof.Wrap("hot.panel", Tick))
     frame:Hide()
     frame.sized = true
-    Kit.Skin(frame, "float")
+    Kit.Skin(frame, "pop")
+    gauge = Kit.Str(frame, "GameFontHighlightSmall")
+    gauge:Hide()
     Dims()
     BuildHead()
     BuildGrip()
@@ -1118,10 +1534,10 @@ function Mini.Show(x, y)
     else
         frame:SetPoint("TOP", UIParent, "TOP", 0, -120)
     end
-    pool.offset, asked, seenTop = 0, nil, nil
-    rollSeen = ns.RollPen.Count()
+    pool.offset, asked = 0, nil
     wasCombat = Fighting()
     frame:Show()
+    PlaceRail()
     if View() == "faults" and ns.Panel and ns.Panel.SetAlert then ns.Panel.SetAlert("gp", false) end
     Mini.Rebuild()
 end
@@ -1133,10 +1549,11 @@ function Mini.IsShown()
 end
 function Mini.Probe()
     if not frame then return nil end
-    return { frame = frame, rows = rows, list = list, views = viewBtns, restore = restore, close = close,
+    return { frame = frame, rows = rows, list = list, mode = modeText, tabs = tabs, side = railSide, restore = restore, close = close,
              grip = grip, head = head, title = titleText, sub = subText, live = live, fight = fight, chat = chat,
-             give = give, pick = pickBtn, faults = ft, model = model, pickKey = pickKey, clear = clearBtn, rollPens = rollPens,
-             prev = prevBtn, next = nextBtn, bar = bar, headY = headY, rowTop = rowTop, raid = raidSum }
+             give = give, pick = pickBtn, faults = ft, model = model, pickKey = pickKey, drill = drill, clear = clearBtn, rollPens = rollPens,
+             prev = prevBtn, next = nextBtn, bar = bar, strip = strip, rowTop = rowTop, raid = raidSum, tip = subTip,
+             leadw = leadw, amtw = amtw, ratew = ratew, dpsBtn = dpsBtn, dpsArrow = dpsArrow, dpsMode = DpsMode() }
 end
 if ns.Encounters and ns.Encounters.Invalidate then hooksecurefunc(ns.Encounters, "Invalidate", Invalidated) end
 if ns.GPList and ns.GPList.OnChange then ns.GPList.OnChange(GPChanged) end

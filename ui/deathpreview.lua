@@ -23,13 +23,15 @@ K.LABELH = 10
 K.LABEL_SEP = 3
 K.SUM_GAP = 4
 K.STACK = 3
-K.TEXMAX = 170
-K.ICONMAX = 24
-K.FONTMAX = 44
+K.TEXMAX = 200
+K.ICONMAX = 40
+K.FONTMAX = 110
 K.ROWH = 12
 K.ROWICON = 11
 K.VALW = 38
-K.SHAREW = 30
+K.LOG_T = 24
+K.LOG_HP = 30
+K.LOG_GAP = 6
 K.KILL_MARK = "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_8:0|t "
 K.TAGMAX = 12
 K.TAG_ALPHA = 0.8
@@ -46,6 +48,7 @@ K.ROW_UP, K.ROW_DN, K.ROW_AXIS, K.ROW_HP, K.ROW_KILL = 1, 2, 3, 4, 5
 K.MAP = 104
 K.MAPGAP = 5
 K.MAPTEXMAX = 120
+K.FULLW = K.TLW + K.MAPGAP + K.MAP
 K.NB_DOT = 4
 K.ADD_DOT = 5
 K.ME_DOT = 7
@@ -644,48 +647,111 @@ local function DrawMap(pv, x0, y0)
     View.lastAngle = shown and m.room and cam.angle or nil
     if ns.Prof.on then ns.Prof.Add("prev.map", ms, usedMap + usedStrips) end
 end
-local function Row(y, id, left, token, val, valToken, share)
-    local x, r = K.PAD, K.TLW - K.PAD
+local function Cell(l, r, y, id, text, token, val, valToken)
+    local x = l
     if id ~= nil then
         if id then Icon(id, x, y - floor((K.ROWH - K.ROWICON) / 2), K.ROWICON) end
         x = x + K.ROWICON + 3
     end
-    local lr = val and (r - K.SHAREW - K.VALW - 2) or r
-    Label(left, x, y, token, "LEFT", lr - x, K.ROWH)
-    if val then Label(val, r - K.SHAREW, y, valToken or "text.primary", "RIGHT", K.VALW, K.ROWH) end
-    if share then Label(share, r, y, "text.muted", "RIGHT", K.SHAREW, K.ROWH) end
+    local lr = val and (r - K.VALW - 2) or r
+    if lr > x then Label(text, x, y, token, "LEFT", lr - x, K.ROWH) end
+    if val then Label(val, r, y, valToken or "text.primary", "RIGHT", K.VALW, K.ROWH) end
 end
-local function DrawSum(pv, caption, slot, bare, y)
+local function LogCols(width)
+    local c = {}
+    c.tR = K.PAD + K.LOG_T
+    c.hpR = width - K.PAD
+    c.hpL = c.hpR - K.LOG_HP
+    c.dL = c.tR + K.LOG_GAP
+    local half = floor((c.hpL - K.LOG_GAP - c.dL - K.LOG_GAP) / 2)
+    c.dR = c.dL + half
+    c.mid = c.dR + floor(K.LOG_GAP / 2)
+    c.hL = c.dR + K.LOG_GAP
+    c.hR = c.hpL - K.LOG_GAP
+    return c
+end
+local function Ago(pv, t)
+    local v = t - pv.at
+    if math.abs(v) < 0.05 then return "0" end
+    return ns.Dec(format(v > 0 and "+%.1f" or "%.1f", v))
+end
+local function LogText(pv, k)
+    local text = tostring(pv.logLabel[k])
+    if pv.logN[k] > 1 then text = text .. format(ns.T("prev.log.n"), pv.logN[k]) end
+    if pv.logKind[k] == "d" and pv.logSrc[k] then
+        text = text .. Kit.Hex("text.muted") .. format(ns.T("prev.from"), pv.logSrc[k]) .. "|r"
+    end
+    if pv.logKill[k] then text = K.KILL_MARK .. text end
+    return text
+end
+local function LogHp(c, y, pct)
+    if not pct then return end
+    local low = pct < K.LOW_HP
+    local w = floor(K.LOG_HP * max(0, min(1, pct)) + 0.5)
+    if w > 0 then Tex(c.hpL, y - 2, w, K.ROWH - 3, low and "text.warn" or "sem.lane.hp", 0.35) end
+    Label(Pct(pct), c.hpR, y, low and "text.warn" or "text.secondary", "RIGHT", K.LOG_HP, K.ROWH)
+end
+local function DrawLog(pv, width, y)
+    local n = #pv.logT
+    if n == 0 then return y end
+    local c = LogCols(width)
+    local top = y
+    Label(ns.T("prev.col.t"), c.tR, y, "text.muted", "RIGHT", K.LOG_T, K.ROWH)
+    Label(ns.T("prev.col.dmg"), c.dL, y, "text.muted", "LEFT", c.dR - c.dL, K.ROWH)
+    Label(ns.T("prev.col.heal"), c.hL, y, "text.muted", "LEFT", c.hR - c.hL, K.ROWH)
+    Label(ns.T("prev.col.hp"), c.hpR, y, "text.muted", "RIGHT", K.LOG_HP, K.ROWH)
+    y = y - K.ROWH
+    Tex(K.PAD, y + 1, width - K.PAD * 2, 1, "surface.edge")
+    local first = pv.logFirst
+    if first > 1 then
+        Label(Ago(pv, pv.logEnd[first - 1]), c.tR, y, "text.muted", "RIGHT", K.LOG_T, K.ROWH)
+        Cell(c.dL, c.dR, y, nil, ns.T("prev.log.early"), "text.muted",
+            pv.earlyDmg > 0 and ("-" .. Short(pv.earlyDmg)) or nil, "text.bad")
+        if pv.earlyHeal > 0 then
+            Cell(c.hL, c.hR, y, nil, ns.T("prev.log.early"), "text.muted", "+" .. Short(pv.earlyHeal), "text.good")
+        end
+        LogHp(c, y, pv.logHp[first - 1])
+        y = y - K.ROWH
+    end
+    for k = first, n do
+        local kind = pv.logKind[k]
+        local kill = pv.logKill[k]
+        Label(Ago(pv, pv.logEnd[k]), c.tR, y, kill and "sem.death" or "text.muted", "RIGHT", K.LOG_T, K.ROWH)
+        if kind == "d" then
+            Cell(c.dL, c.dR, y, pv.logId[k], LogText(pv, k), kill and "text.primary" or "text.secondary",
+                "-" .. Short(pv.logV[k]), kill and "sem.death" or "text.bad")
+            if kill and pv.kbOver > 0 then
+                Cell(c.hL, c.hR, y, nil, ns.T("prev.log.over"), "text.muted", "+" .. Short(pv.kbOver), "text.warn")
+            end
+        elseif kind == "h" then
+            Cell(c.hL, c.hR, y, pv.logId[k], LogText(pv, k), "text.secondary", "+" .. Short(pv.logV[k]), "text.good")
+        else
+            Cell(c.hL, c.hR, y, pv.logId[k], LogText(pv, k), "text.good")
+        end
+        LogHp(c, y, pv.logHp[k])
+        y = y - K.ROWH
+    end
+    Tex(c.mid, top - K.ROWH, 1, top - K.ROWH - y, "surface.edge", 0.6)
+    return y
+end
+local function DrawSum(pv, caption, slot, bare, y, width)
     if pv.death then
         local head = format(ns.T("prev.head"), caption or "")
         local hw = Measure(head)
         Label(head, K.PAD, y, "sem.death", "LEFT", hw, K.ROWH)
         local def = pv.lockLabel and format(ns.T("prev.lock"), pv.lockLabel) or (#pv.defT == 0 and ns.T("prev.nodef"))
-        if def then Label(def, K.TLW - K.PAD, y, "text.warn", "RIGHT", K.TLW - K.PAD * 2 - hw - 6, K.ROWH) end
-        y = y - K.ROWH
-        if pv.kbT then
-            local left = K.KILL_MARK .. tostring(pv.kbLabel)
-            if pv.kbSrc and pv.kbSrc ~= pv.who then left = left .. Kit.Hex("text.muted") .. format(ns.T("prev.from"), pv.kbSrc) .. "|r" end
-            Row(y, pv.kbId or false, left, "text.primary", Short(pv.kbV), "text.bad",
-                pv.kbOver > 0 and format(ns.T("prev.kb"), Short(pv.kbOver)) or nil)
-        else
-            Row(y, nil, ns.T("prev.nokill"), "text.muted")
-        end
+        if def then Label(def, width - K.PAD, y, "text.warn", "RIGHT", width - K.PAD * 2 - hw - 6, K.ROWH) end
         y = y - K.ROWH
     end
-    local top = pv.topLabel or {}
-    for i = 1, #top do
-        local share = pv.dmgSum > 0 and floor(pv.topV[i] * 100 / pv.dmgSum + 0.5) or 0
-        Row(y, pv.topId[i] or false, top[i], "text.secondary", Short(pv.topV[i]), "text.primary", format(ns.T("prev.share"), share))
-        y = y - K.ROWH
-    end
-    Row(y, nil, format(ns.T("prev.sum"), Short(pv.dmgSum), pv.sumSpan, Short(pv.healSum)), "text.muted")
+    y = DrawLog(pv, width, y)
+    Label(format(ns.T("prev.sum"), Short(pv.dmgSum), pv.sumSpan, Short(pv.healSum)), K.PAD, y, "text.muted", "LEFT",
+        width - K.PAD * 2, K.ROWH)
     y = y - K.ROWH
     if slot or bare then
         sumText:Hide()
         return y
     end
-    local room = K.TLW - K.PAD * 2
+    local room = width - K.PAD * 2
     sumText:SetWidth(room)
     sumText:SetText(MapNote(pv.map))
     Kit.Text(sumText, "text.secondary")
@@ -699,16 +765,19 @@ local function LineH()
     sumText:SetText("0")
     return max(sumText:GetHeight() or 0, 1)
 end
-local function LoadHeight(death, slot, bare)
-    local rows = (death and 2 or 0) + DP.TOP_MAX + 1
-    local h = K.PAD + K.BOSSH + K.GAP + DP.AURA_ROWS * K.AURAH + K.GAP + K.FLOWUP + K.FLOWDN + K.GAP + K.HPH + K.GAP + K.AXISH + 4
-        + K.SUM_GAP + K.ROWH * rows + ((slot or bare) and 0 or max(LineH(), 12)) + K.PAD
-    if slot then h = max(h, K.PAD + K.MAP + K.PAD) end
-    return h
+local function GraphH()
+    return K.PAD + K.BOSSH + K.GAP + DP.AURA_ROWS * K.AURAH + K.GAP + K.FLOWUP + K.FLOWDN + K.GAP + K.HPH + K.GAP
+        + K.AXISH + 4
 end
-local function DrawGraph(pv, caption, slot, bare)
+local function LoadHeight(death, slot, bare)
+    local rows = (death and 1 or 0) + 1 + DP.LOG_MAX + 1
+    local top = GraphH()
+    if slot then top = max(top, K.PAD + K.MAP) end
+    return top + K.SUM_GAP + K.ROWH * rows + ((slot or bare) and 0 or max(LineH(), 12)) + K.PAD
+end
+local function DrawGraph(pv, width)
     xLeft = K.PAD + K.GUTTER
-    xRight = K.TLW - K.PAD
+    xRight = width - K.PAD
     xFrom = pv.from
     xScale = (xRight - xLeft) / max(0.1, pv.to - pv.from)
     local top = -K.PAD
@@ -724,7 +793,7 @@ local function DrawGraph(pv, caption, slot, bare)
     local r, g, b, a = Rgba(pv.death and "sem.death" or "sem.cursor")
     anchorLine:SetTexture(r, g, b, a)
     anchorLine:Show()
-    return DrawSum(pv, caption, slot, bare, y - K.SUM_GAP)
+    return y
 end
 local function Dots(list, on, parent, cx, cy)
     local r, g, b, a = Rgba("progress.fill")
@@ -752,20 +821,22 @@ local function Draw(w)
     usedTex, usedIcon, usedFont, spanN, usedTag, boxN = 0, 0, 0, 0, 0, 0
     local pv = w.pv
     local y = -K.PAD
+    local graphW = w.slot and K.TLW or K.FULLW
+    View.graphW, View.mapShown = graphW, w.slot and true or false
     if pv then
-        y = DrawGraph(pv, w.caption, w.slot, w.bare)
+        y = DrawGraph(pv, graphW)
     else
         anchorLine:Hide()
         sumText:Hide()
     end
-    local total = K.TLW
+    local total = K.FULLW
     if w.slot then
         DrawMap(pv, K.TLW - K.PAD + K.MAPGAP, -K.PAD)
-        total = K.TLW + K.MAPGAP + K.MAP
         y = min(y, -K.PAD - K.MAP)
     else
         mapBox:Hide()
     end
+    if pv then y = DrawSum(pv, w.caption, w.slot, w.bare, y - K.SUM_GAP, total) end
     for i = usedTex + 1, #texPool do texPool[i]:Hide() end
     for i = usedIcon + 1, #iconPool do iconPool[i]:Hide() end
     for i = usedFont + 1, #fontPool do fontPool[i]:Hide() end
@@ -777,7 +848,7 @@ local function Draw(w)
     frame:SetWidth(total)
     frame:SetHeight(h)
     local mapWait = w.slot and not (pv and pv.map)
-    Dots(loadGraph, not pv, frame, K.TLW / 2, h / 2)
+    Dots(loadGraph, not pv, frame, graphW / 2, h / 2)
     Dots(loadMap, mapWait, noteLayer, K.MAP / 2, K.MAP / 2)
     w.loading = not pv or mapWait
     if w.loading then
@@ -797,7 +868,7 @@ local function Present(w)
     local p0 = debugprofilestop()
     local fw, fh = Draw(w)
     if fw ~= w.fw or fh ~= w.fh then
-        Place(w.owner)
+        if not w.fw or fw ~= w.fw or fh > w.fh then Place(w.owner) end
         w.fw, w.fh = fw, fh
         if not View.firstW then View.firstW, View.firstH = fw, fh end
     end
@@ -841,7 +912,7 @@ function View.Show(owner, fight, who, at, bare, died)
     else
         DP.Request(fight, who, anchor, death, function(pv)
             if not (want == w and pv and pv.who == who and pv.at == anchor) then return end
-            w.pv = pv
+            w.pv, w.h = pv, nil
             MapFor(w)
             if w.fw then Present(w) end
         end)
