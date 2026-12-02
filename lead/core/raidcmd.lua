@@ -139,7 +139,7 @@ local function autoItem(id)
         tip = function() return ns.T("autoPullTip_" .. id, unpack(ns.AutoPull.Secs(id))) end,
         state = function()
             local on = ns.AutoPull.Enabled(id)
-            if not ns.Timers.HasDBM() then return false, ns.T("tipNeedDbm"), on end
+            if not ns.AutoPull.Cmd() then return false, ns.T("tipNeedDbm"), on end
             return true, nil, on
         end,
         run = function() ns.AutoPull.Toggle(id) end,

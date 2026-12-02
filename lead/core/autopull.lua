@@ -44,10 +44,15 @@ local function pulling()
     local kind, left = P.Clock()
     return kind == "pull" and left ~= nil and left > 0
 end
+local function dbm()
+    return ns.Timers.Slash("/dbm")
+end
+A.Cmd = dbm
 local function fire(sec)
     sec = math.floor(sec)
-    if sec < 3 then return false end
-    ns.Timers.Run({ kind = "pull", sec = sec })
+    local run = dbm()
+    if sec < 3 or not run then return false end
+    run("pull " .. sec)
     return true
 end
 local f = ns.NewFrame("Frame")
@@ -56,7 +61,7 @@ function A.OnYell(msg, now)
     local id, sec = A.Match(msg)
     if not id or not A.Enabled(id) then return false end
     if last[id] and now - last[id] < AGAIN then return false end
-    if not ns.Timers.HasDBM() or not ns.RaidCmd.Officer() then return false end
+    if not dbm() or not ns.RaidCmd.Officer() then return false end
     last[id] = now
     if ns.RaidCmd.Leader() then return fire(sec) end
     pending = { at = now + WAIT, sec = sec - WAIT }

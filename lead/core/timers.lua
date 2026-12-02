@@ -78,6 +78,25 @@ end
 function T.HasDBM()
     return DBM and DBM.CreatePizzaTimer and SlashCmdList and SlashCmdList.DEADLYBOSSMODSPULL and true or false
 end
+function T.Slash(cmd)
+    if type(SlashCmdList) ~= "table" then return nil end
+    cmd = cmd:lower()
+    local keys = {}
+    for key in pairs(SlashCmdList) do
+        if type(key) == "string" then keys[#keys + 1] = key end
+    end
+    table.sort(keys)
+    for _, key in ipairs(keys) do
+        local i = 1
+        local s = _G["SLASH_" .. key .. i]
+        while s do
+            if type(s) == "string" and s:lower() == cmd then return SlashCmdList[key] end
+            i = i + 1
+            s = _G["SLASH_" .. key .. i]
+        end
+    end
+    return nil
+end
 local function breakText()
     return DBM_CORE_TIMER_BREAK or ns.T("timerBreakText")
 end
