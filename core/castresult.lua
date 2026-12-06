@@ -4,6 +4,8 @@ local EARLY = 0.3
 local FOLLOW = 6
 local FOLLOW_MAX = 20
 local FOLLOW_MOBS = 3
+local HITS_MAX = 16
+local CHAN_TAIL = 0.5
 local DMG, HEAL, MISS, APPLY, REFRESH, REMOVE, DISPEL, KICK = 1, 2, 3, 4, 5, 6, 7, 8
 local KIND = {
     SPELL_DAMAGE = DMG, SPELL_PERIODIC_DAMAGE = DMG, RANGE_DAMAGE = DMG,
@@ -34,22 +36,27 @@ local function TargetOf(res, guid, dst)
     end
     return tg
 end
-local function Apply(c, it, t, kind, guid, dst, a4, a5, crit)
+local function Apply(c, it, t, kind, guid, dst, a4, a5, crit, tick)
     local res = it.res
     if not res then
         res = { list = {}, by = {} }
         it.res = res
     end
     local tg = TargetOf(res, guid, dst)
-    if kind == DMG then
-        tg.dmg = tg.dmg + (tonumber(a4) or 0)
+    if kind == DMG or kind == HEAL then
+        local a = tonumber(a4) or 0
+        if kind == DMG then
+            tg.dmg = tg.dmg + a
+        else
+            tg.heal = tg.heal + a
+            tg.over = tg.over + (tonumber(a5) or 0)
+            a = math.max(0, a - (tonumber(a5) or 0))
+        end
         tg.n = tg.n + 1
         if crit then tg.crit = tg.crit + 1 end
-    elseif kind == HEAL then
-        tg.heal = tg.heal + (tonumber(a4) or 0)
-        tg.over = tg.over + (tonumber(a5) or 0)
-        tg.n = tg.n + 1
-        if crit then tg.crit = tg.crit + 1 end
+        local hits = tg.hits or {}
+        tg.hits = hits
+        if #hits < HITS_MAX then hits[#hits + 1] = { a = a, crit = crit, tick = tick == true } end
     elseif kind == MISS then
         local miss = tg.miss or {}
         tg.miss = miss
@@ -88,7 +95,7 @@ function CastResult.Cast(c, it, dst)
     if not early then return end
     for i = 1, #early do
         local e = early[i]
-        if it.t - e.t <= EARLY then Apply(c, it, e.t, e.kind, e.guid, e.dst, e.a4, e.a5, e.crit) end
+        if it.t - e.t <= EARLY then Apply(c, it, e.t, e.kind, e.guid, e.dst, e.a4, e.a5, e.crit, e.tick) end
     end
     c.early[key] = nil
 end
@@ -108,9 +115,11 @@ function CastResult.Feed(c, ts, sub, srcName, dstGUID, dstName, a1, a2, a4, a5, 
     end
     if srcName ~= c.who then return end
     local crit = (kind == DMG and Yes(a10)) or (kind == HEAL and Yes(a7))
+    local tick = sub == "SPELL_PERIODIC_DAMAGE" or sub == "SPELL_PERIODIC_HEAL"
     local it = c.last[key]
-    if it and ts - it.t <= WINDOW and ts >= it.t - EARLY then
-        Apply(c, it, ts, kind, dstGUID, dstName, a4, a5, crit)
+    local win = it and it.chan and it.to and math.max(WINDOW, it.to - it.t + CHAN_TAIL) or WINDOW
+    if it and ts - it.t <= win and ts >= it.t - EARLY then
+        Apply(c, it, ts, kind, dstGUID, dstName, a4, a5, crit, tick)
         return
     end
     local early = c.early[key]
@@ -130,7 +139,7 @@ function CastResult.Feed(c, ts, sub, srcName, dstGUID, dstName, a1, a2, a4, a5, 
         for i = keep + 1, n do early[i] = nil end
         n = keep
     end
-    early[n + 1] = { t = ts, kind = kind, guid = dstGUID, dst = dstName, a4 = a4, a5 = a5, crit = crit }
+    early[n + 1] = { t = ts, kind = kind, guid = dstGUID, dst = dstName, a4 = a4, a5 = a5, crit = crit, tick = tick }
 end
 local function Follow(idx, guid, who, t0, off)
     local stop = math.min(t0 + FOLLOW_MAX, math.max(t0, off or t0) + FOLLOW)

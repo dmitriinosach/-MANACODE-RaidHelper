@@ -67,8 +67,8 @@ Ext.ABSENT = {
     { key = "tactics", addon = "ManaCode_Tactics", url = "https://github.com/dmitriinosach/-MANACODE-Tactics/releases",
         loc = "shell.absent.tactics" },
 }
-local UPDATER = false
-UPDATER = true
+local APP_KEY = nil
+APP_KEY = ".updater"
 local Kit = ns.Kit
 local ABS_W = 460
 local ABS_GAP = 10
@@ -97,7 +97,7 @@ local function AbsentBuild(page, a)
         Line("GameFontHighlight", ns.T(a.loc .. ".on"), "text.primary")
     else
         Line("GameFontHighlight", ns.T(a.loc .. ".get"), "text.primary")
-        if UPDATER then Line("GameFontHighlight", ns.T(a.loc .. ".updater"), "text.primary") end
+        if APP_KEY then Line("GameFontHighlight", ns.T(a.loc .. APP_KEY), "text.primary") end
         box.field = ns.About.LinkField(box, a.url, Kit.GrowH(24, "GameFontHighlightSmall"), ns.T(a.loc .. ".tab"), nil)
     end
     box.lines = lines

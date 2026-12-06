@@ -506,7 +506,7 @@ local function DrawPoints(items, bound, color, own)
             b:SetHeight(hh)
             b:ClearAllPoints()
             b:SetPoint("TOPLEFT", canvas, "TOPLEFT", XOf(it.t), -top)
-            ns.Kit.Shade(b.tex, "sem.castCut", 0.95)
+            ns.Kit.Shade(b.tex, "sem.death", 0.95)
             b.icon:Hide()
             b.label:SetText("")
             b.tip, b.at, b.jumpTo, b.cast = it.label, it.t, nil, nil

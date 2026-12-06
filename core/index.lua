@@ -74,7 +74,7 @@ local function Build(fight)
                     thrT[#thrT + 1] = ts
                 end
                 local srcKey = srcGUID and NpcKey(srcGUID)
-                if sub == "SPELL_SUMMON" or sub == "FW_MARK" or (srcKey and fixates[srcKey])
+                if sub == "SPELL_SUMMON" or sub == "FW_MARK" or sub == "FW_BUFFSNAP" or (srcKey and fixates[srcKey])
                     or (srcKey and bosses[srcKey] and castSubs[sub]) then
                     common[#common + 1] = key
                     commonT[#commonT + 1] = ts

@@ -35,6 +35,13 @@ local TAG_GAP = 8
 local CAST_TARGETS = 8
 local STRIPE = 3
 local ZOOMS = { "all", "180", "60" }
+local MODES = { "one", "name", "id" }
+local MODE_DEF = "name"
+local TICK_W, TICK_GAP, TICK_PX = 2, 3, 3
+local SPAN_MIN = 0.5
+local TARGET_W = 64
+local MISS_A = 0.45
+local OWN_GAPS = 5
 local SIDE = { "sem.stat.dps", "progress.fill" }
 local ZOOM_DEF = "180"
 local PAN = 0.25
@@ -51,7 +58,7 @@ local NO_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
 local TABS = { "casts", "healdone", "healin", "taken" }
 local RV = {}
 ns.RotationView = RV
-local host, page, content, ink, note, head, tabs, zoom, hl
+local host, page, content, ink, note, head, tabs, zoom, targets, hl
 local anchor
 local dots, tags = {}, {}
 local series = {}
@@ -69,8 +76,8 @@ local otherLoading = false
 local tab = "casts"
 local drag
 local block = { top = 0, bottom = -1 }
-local pool = { small = {}, head = {}, tex = {}, line = {}, fill = {}, icon = {}, card = {} }
-local used = { small = 0, head = 0, tex = 0, line = 0, fill = 0, icon = 0, card = 0 }
+local pool = { small = {}, head = {}, tex = {}, line = {}, fill = {}, icon = {}, card = {}, mark = {} }
+local used = { small = 0, head = 0, tex = 0, line = 0, fill = 0, icon = 0, card = 0, mark = 0 }
 local spots = {}
 local plot = { x0 = 0, x1 = 1, top = 0, h = 1 }
 local win = { tx0 = 0, tx1 = 1, x0 = 0, x1 = 1, t0 = 0, len = 1, lo = 0, total = 1 }
@@ -112,6 +119,7 @@ local function Release()
     if ns.RotationTables then ns.RotationTables.HideAll() end
     if tabs then tabs:Hide() end
     if zoom then zoom:Hide() end
+    if targets then targets:Hide() end
     if hl then hl:Hide() end
     for i = 1, #dots do dots[i]:Hide() end
     for i = 1, #tags do
@@ -137,13 +145,14 @@ end
 local function Tex(kind)
     return Take(kind, function()
         local layer = kind == "card" and "BACKGROUND" or (kind == "tex" and "BORDER" or "ARTWORK")
+        if kind == "icon" then layer = "OVERLAY" end
         local t = ink:CreateTexture(nil, layer)
         if kind == "line" then t:SetTexture(LINE_TEX) end
         return t
     end)
 end
-local function Rect(x, y, w, h, token, a)
-    local t = Tex("tex")
+local function Rect(x, y, w, h, token, a, kind)
+    local t = Tex(kind or "tex")
     t:SetTexture(nil)
     t:SetTexCoord(0, 1, 0, 1)
     t:ClearAllPoints()
@@ -350,18 +359,34 @@ local function Row(out, left, right, mid, tone)
     out[#out + 1] = { kind = "row", left = left, right = right, mid = mid, tone = tone }
 end
 local function LaneName(l, owner)
-    return owner and format("%s (%s)", l.label, owner) or l.label
+    local name = l.title or l.label
+    return owner and format("%s (%s)", name, owner) or name
 end
 local function LaneTip(l, owner)
     local m = owner and otherModel or model
     local dur = max(1, m.dur)
     local out = { { kind = "head", left = LaneName(l, owner), right = l.n > 0 and format("x%d", l.n) or nil } }
+    if l.own then
+        Row(out, T("rot.t.up"), Clock(l.up or 0), Pct(l.up or 0, dur))
+        Row(out, T(l.pull and "rot.own.pull" or "rot.own.nopull"), nil, nil, not l.pull and "bad" or nil)
+        local miss = l.miss or {}
+        for i = 1, min(#miss, OWN_GAPS) do
+            local g = miss[i]
+            local till = g[2] >= dur - 0.5 and T("rot.own.end") or SClock(g[2])
+            Row(out, T("rot.own.gap"), Clock(g[2] - g[1]), format(T("rot.own.span"), SClock(g[1]), till), "bad")
+        end
+        if #miss > OWN_GAPS then
+            out[#out + 1] = { kind = "sub", left = format(T("rot.own.more"), #miss - OWN_GAPS), tone = "dim" }
+        end
+        return out
+    end
     if l.proc then
         Row(out, T("rot.t.up"), Clock(l.up or 0), Pct(l.up or 0, dur))
         if l.n > 0 then Row(out, T("rot.t.avg"), Clock((l.up or 0) / l.n)) end
         if l.src then Row(out, T("rot.t.src"), l.src) end
         return out
     end
+    if l.target then Row(out, T("rot.t.main"), l.target) end
     if l.a > 0 then
         Row(out, T(m.heal_role and "rot.t.heal" or "rot.t.dmg"), Short(l.a), Pct(l.share, 1))
         Row(out, T("rot.t.rate"), Short(l.a / dur))
@@ -387,12 +412,21 @@ local function CastTip(l, k, owner)
     local out = { { kind = "head", left = LaneName(l, owner), right = SClock(t) } }
     for i = 1, #(l.spans or {}) do
         local s = l.spans[i]
-        if t >= s[1] - 0.5 and t < s[2] then
+        if t >= s[1] - 0.5 and t < s[2] and s[2] - s[1] >= SPAN_MIN then
             Row(out, T(l.proc and "rot.t.up" or "rot.t.long"), Clock(s[2] - s[1]))
             break
         end
     end
+    local m = owner and otherModel or model
     local it = l.items and l.items[k]
+    local why = it and it.cut and ns.TimelineGcd and ns.TimelineGcd.CutWhy(it)
+    if not why and it and m and m.cutItem and m.cutItem[it] then why = T("tl.cast.cut.stop") end
+    if why then out[#out + 1] = { kind = "sub", left = why, tone = "bad" } end
+    if it and it.chan and m and ns.Rotation.ChanDone then
+        local done, need = ns.Rotation.ChanDone(m, it)
+        Row(out, T("rot.t.chan"), need and format(T("rot.t.of"), done, need) or tostring(done), nil,
+            need and done < need and "bad" or nil)
+    end
     local res = it and it.res
     local TC = ns.TimelineCast
     if not (res and TC and TC.Target and #res.list > 0) then
@@ -413,6 +447,12 @@ local function CastTip(l, k, owner)
         out[#out + 1] = { kind = "sub", left = format(T("tl.cast.more"), #res.list - CAST_TARGETS), tone = "dim" }
     end
     if #res.list > 1 and sum > 0 then Row(out, T("rot.t.total"), Short(sum), format(T("rot.t.targets"), #res.list)) end
+    return out
+end
+local function TickTip(l, k, owner)
+    local tk = l.ticks[k]
+    local out = { { kind = "head", left = LaneName(l, owner), right = SClock(tk.t) } }
+    Row(out, tk.d or "?", Short(tk.a), tk.c and T("tl.cast.t.crit") or nil)
     return out
 end
 local function Ruler(y, ticks)
@@ -437,8 +477,16 @@ local function Stub(l)
 end
 local function LaneRows(mine, theirs)
     local out, b = {}, otherModel
+    local function Subs(l, zebra, who, owner, class)
+        for k = 1, #(l.subs or {}) do
+            out[#out + 1] = { l = l.subs[k], zebra = zebra, sub = true, who = who, owner = owner, class = class }
+        end
+    end
     if not (b and theirs) then
-        for i = 1, #mine do out[i] = { l = mine[i], zebra = i % 2 == 0 } end
+        for i = 1, #mine do
+            out[#out + 1] = { l = mine[i], zebra = i % 2 == 0 }
+            Subs(mine[i], i % 2 == 0)
+        end
         return out
     end
     local byKey, seen, n = {}, {}, 0
@@ -447,6 +495,8 @@ local function LaneRows(mine, theirs)
         n = n + 1
         out[#out + 1] = { l = la, who = 1, zebra = n % 2 == 0 }
         out[#out + 1] = { l = lb, who = 2, zebra = n % 2 == 0, owner = b.who, class = b.class }
+        Subs(la, n % 2 == 0, 1)
+        Subs(lb, n % 2 == 0, 2, b.who, b.class)
     end
     for i = 1, #mine do
         seen[mine[i].key] = true
@@ -463,6 +513,22 @@ local function RowToken(r)
     local who2 = r.who or 1
     return (C and C.Token and C.Token(who2)) or SIDE[who2]
 end
+local function Bad(m, it)
+    if not it then return false end
+    if it.cut or (m and m.cutItem and m.cutItem[it]) then return true end
+    local res = it.res
+    for i = 1, #(res and res.list or {}) do
+        local tg = res.list[i]
+        if (not it.dst or tg.name == it.dst) and tg.dmg == 0 and tg.heal == 0 and tg.miss then return true end
+    end
+    return false
+end
+local function Ring(x, y)
+    Rect(x - 1, y - 1, CAST + 2, 1, "sem.death", 1, "mark")
+    Rect(x - 1, y + CAST, CAST + 2, 1, "sem.death", 1, "mark")
+    Rect(x - 1, y, 1, CAST, "sem.death", 1, "mark")
+    Rect(x + CAST, y, 1, CAST, "sem.death", 1, "mark")
+end
 local function DrawRow(r, y, x0, right)
     local l = r.l
     local nameX = x0 + ICON + 4
@@ -471,12 +537,23 @@ local function DrawRow(r, y, x0, right)
     if r.zebra then Rect(x0, y, right - x0, LANEH, "surface.zebra") end
     local token = RowToken(r)
     if r.who then Rect(x0 - 5, y + 2, 2, LANEH - 4, token) end
-    if r.owner then
+    if r.sub then
+        local cx = x0 + floor(ICON / 2)
+        Rect(cx, y, 1, floor(LANEH / 2), "surface.line")
+        Rect(cx, y + floor(LANEH / 2), nameX - cx - 3, 1, "surface.line")
+        Put("GameFontHighlightSmall", nameX, y + 2, NAMEW - 4, l.label, "text.secondary")
+    elseif r.owner then
         local fs = Put("GameFontHighlightSmall", nameX + 8, y + 2, NAMEW - 12, r.owner)
         Kit.ClassText(fs, r.class)
     else
         Icon(x0, y + 2, ICON, LaneIcon(l))
-        Put("GameFontHighlightSmall", nameX, y + 2, NAMEW - 4, l.label)
+        local nameW = NAMEW - 4
+        if l.target then
+            local fs = Put("GameFontHighlightSmall", nameX + nameW - TARGET_W, y + 2, TARGET_W,
+                l.targetBoss and T("rot.sub.boss") or l.target, "text.muted", true)
+            nameW = nameW - min(TARGET_W, ceil(fs:GetStringWidth() or TARGET_W)) - 6
+        end
+        Put("GameFontHighlightSmall", nameX, y + 2, nameW, l.label)
     end
     local amount
     if l.proc then
@@ -485,7 +562,9 @@ local function DrawRow(r, y, x0, right)
         amount = l.a > 0 and format("%s  %d%%", Short(l.a), floor(l.share * 100 + 0.5)) or "—"
     end
     local lit = (l.proc and (l.up or 0) > 0) or l.a > 0
-    Put("GameFontHighlightSmall", amtX, y + 2, AMTW, amount, lit and "text.bright" or "text.muted", true)
+    local amtTok = lit and "text.bright" or "text.muted"
+    if l.own and #(l.miss or {}) > 0 then amtTok = "sem.death" end
+    Put("GameFontHighlightSmall", amtX, y + 2, AMTW, amount, amtTok, true)
     Put("GameFontHighlightSmall", cntX, y + 2, CNTW, l.n > 0 and format("x%d", l.n) or "—", "text.secondary")
     Rect(win.tx0, y + 3, win.tx1 - win.tx0, LANEH - 6, "surface.panel")
     local t0, t1 = win.t0, win.t0 + win.len
@@ -493,14 +572,36 @@ local function DrawRow(r, y, x0, right)
         local a, b = max(t0, l.spans[k][1]), min(t1, l.spans[k][2])
         if b > a then Rect(LX(a), y + 4, max(2, LX(b) - LX(a)), LANEH - 8, token, SPAN_A) end
     end
-    local icon, last = LaneIcon(l), -100
+    for k = 1, #(l.miss or {}) do
+        local a, b = max(t0, l.miss[k][1]), min(t1, l.miss[k][2])
+        if b > a then Rect(LX(a), y + 4, max(2, LX(b) - LX(a)), LANEH - 8, "sem.death", MISS_A) end
+    end
+    local tickLast = -100
+    for k = 1, #(l.ticks or {}) do
+        local tk = l.ticks[k]
+        if tk.t >= t0 and tk.t <= t1 then
+            local x = LX(tk.t) - floor(TICK_W / 2)
+            if x - tickLast >= TICK_GAP then
+                Rect(x, y + 4, TICK_W, LANEH - 8, tk.c and "sem.pick" or "text.bright", tk.c and 1 or 0.75, "mark")
+                tickLast = x
+            end
+        end
+    end
+    local m = r.owner and otherModel or model
+    local icon, last, lastBad = LaneIcon(l), -100, true
+    local iy = y + (LANEH - CAST) / 2
     for k = 1, #l.casts do
         local t = l.casts[k]
         if t >= t0 - 0.5 and t <= t1 then
             local x = max(win.tx0, LX(t) - CAST / 2)
+            local bad = Bad(m, l.items[k])
             if x - last >= CAST_GAP then
-                Icon(x, y + (LANEH - CAST) / 2, CAST, icon)
-                last = x
+                Icon(x, iy, CAST, icon)
+                if bad then Ring(x, iy) end
+                last, lastBad = x, bad
+            elseif bad and not lastBad then
+                Ring(last, iy)
+                lastBad = true
             end
         end
     end
@@ -527,7 +628,20 @@ local function DrawBlock(y0, w)
     zoom:Show()
     y = y + ROWH + 4
     local rulerTop = y
-    Put("GameFontHighlightSmall", amtX, y, AMTW, T(m.heal_role and "rot.col.heal" or "rot.col.dmg"), "text.muted", true)
+    if m.raw then
+        local cells = {}
+        for i = 1, #MODES do
+            cells[i] = { key = MODES[i], label = T("rot.mode." .. MODES[i]), tip = T("rot.mode." .. MODES[i] .. ".tip") }
+        end
+        targets:SetCells(cells, UI().rotTargets or MODE_DEF)
+        targets:Place(targets:Measure(amtX + AMTW - x0))
+        targets:ClearAllPoints()
+        targets:SetPoint("TOPLEFT", content, "TOPLEFT", x0, -(y - 1))
+        targets:SetFrameLevel(content:GetFrameLevel() + 6)
+        targets:Show()
+    else
+        Put("GameFontHighlightSmall", amtX, y, AMTW, T(m.heal_role and "rot.col.heal" or "rot.col.dmg"), "text.muted", true)
+    end
     if m.raw then
         Bar(y + ROWH + 1)
         Ruler(y, ticks)
@@ -545,15 +659,21 @@ local function DrawBlock(y0, w)
         Put("GameFontHighlightSmall", x0, y, w, T("rot.empty"), "text.muted")
         y = y + ROWH
     end
-    local procs = LaneRows(m.procs or {}, otherModel and otherModel.procs)
-    if #procs > 0 then
-        y = y + 6
-        Put("GameFontHighlightSmall", x0, y, NAMEW + AMTW, T("rot.procs"), "text.title")
-        Rect(win.tx0, y + ROWH / 2, win.tx1 - win.tx0, 1, "surface.grid")
-        y = y + ROWH + 2
-        for i = 1, #procs do
-            DrawRow(procs[i], y, x0, right)
-            y = y + LANEH
+    local sections = {
+        { rows = LaneRows(m.procs or {}, otherModel and otherModel.procs), title = "rot.procs" },
+        { rows = LaneRows(m.own or {}, otherModel and otherModel.own), title = "rot.own" },
+    }
+    for s = 1, #sections do
+        local rows2 = sections[s].rows
+        if #rows2 > 0 then
+            y = y + 6
+            Put("GameFontHighlightSmall", x0, y, NAMEW + AMTW, T(sections[s].title), "text.title")
+            Rect(win.tx0, y + ROWH / 2, win.tx1 - win.tx0, 1, "surface.grid")
+            y = y + ROWH + 2
+            for i = 1, #rows2 do
+                DrawRow(rows2[i], y, x0, right)
+                y = y + LANEH
+            end
         end
     end
     for i = 1, #ticks do Rect(LX(ticks[i]), lanesTop, 1, y - lanesTop, "surface.line") end
@@ -655,6 +775,9 @@ local function Draw()
     page:Laid()
     page:Rescroll()
 end
+local function Mode()
+    return UI().rotTargets or MODE_DEF
+end
 local function Active()
     return other ~= nil and other ~= who and fight ~= nil and fight.players ~= nil and fight.players[other] ~= nil
 end
@@ -665,7 +788,7 @@ local function LoadOther()
     end
     if otherData or otherLoading then return end
     if ns.Store.Bare(fight) then
-        otherModel = ns.Rotation.Model(fight, other, nil, sum)
+        otherModel = ns.Rotation.Model(fight, other, nil, sum, Mode())
         return
     end
     if not data then return end
@@ -675,7 +798,7 @@ local function LoadOther()
         if fight ~= f or other ~= name then return end
         otherLoading = false
         otherData = d
-        otherModel = d and ns.Rotation.Model(f, name, d, sum) or nil
+        otherModel = d and ns.Rotation.Model(f, name, d, sum, Mode()) or nil
         Draw()
     end)
 end
@@ -683,9 +806,9 @@ local function Rebuild()
     if not (fight and who) then
         model = nil
     else
-        model = ns.Rotation.Model(fight, who, data, sum)
+        model = ns.Rotation.Model(fight, who, data, sum, Mode())
     end
-    otherModel = Active() and otherData and ns.Rotation.Model(fight, other, otherData, sum) or nil
+    otherModel = Active() and otherData and ns.Rotation.Model(fight, other, otherData, sum, Mode()) or nil
     LoadOther()
     Draw()
 end
@@ -696,6 +819,17 @@ local function CastAt(l, x)
         if t >= win.t0 - 0.5 and t <= win.t0 + win.len then
             local d = abs(LX(t) - x)
             if d <= HOVER_PX and (not bd or d < bd) then best, bd = k, d end
+        end
+    end
+    return best
+end
+local function TickAt(l, x)
+    local best, bd
+    for k = 1, #(l.ticks or {}) do
+        local t = l.ticks[k].t
+        if t >= win.t0 and t <= win.t0 + win.len then
+            local d = abs(LX(t) - x)
+            if d <= TICK_PX and (not bd or d < bd) then best, bd = k, d end
         end
     end
     return best
@@ -834,7 +968,7 @@ local function Hover(x, y)
         HideMarks()
     end
     hoverKey = key
-    local tk, k
+    local tk, k, tick
     if hit and hit.lane then
         hl:ClearAllPoints()
         hl:SetPoint("TOPLEFT", content, "TOPLEFT", hit.x0, -hit.y0)
@@ -842,7 +976,12 @@ local function Hover(x, y)
         hl:SetHeight(hit.y1 - hit.y0)
         hl:Show()
         k = x >= win.x0 - HOVER_PX and CastAt(hit.lane, x) or nil
-        if k or x < win.tx0 then tk = hit.lane.key .. "#" .. tostring(k) .. tostring(hit.owner) end
+        if k or x < win.tx0 then
+            tk = hit.lane.key .. "#" .. tostring(k) .. tostring(hit.owner)
+        else
+            tick = TickAt(hit.lane, x)
+            if tick then tk = hit.lane.key .. "#t" .. tick .. tostring(hit.owner) end
+        end
     else
         hl:Hide()
         tk = hit and hit.tip and hit or nil
@@ -857,6 +996,9 @@ local function Hover(x, y)
         local l = hit.lane
         if k then
             ShowTip(LX(l.casts[k]) - CAST / 2, hit.y0, CAST, hit.y1 - hit.y0, CastTip(l, k, hit.owner), LaneIcon(l))
+        elseif tick then
+            ShowTip(LX(l.ticks[tick].t) - TICK_PX, hit.y0, TICK_PX * 2, hit.y1 - hit.y0, TickTip(l, tick, hit.owner),
+                LaneIcon(l))
         else
             ShowTip(hit.x0, hit.y0, win.tx0 - hit.x0, hit.y1 - hit.y0, LaneTip(l, hit.owner), LaneIcon(l))
         end
@@ -990,6 +1132,11 @@ function RV.Attach(frame, clip, margin, headH)
         Draw()
     end)
     zoom:Hide()
+    targets = Kit.Segments(content, function(key)
+        UI().rotTargets = key ~= MODE_DEF and key or nil
+        Rebuild()
+    end)
+    targets:Hide()
     note = Kit.Str(host, "GameFontHighlight")
     note:SetPoint("CENTER", host, "CENTER", 0, 0)
     Kit.Text(note, "text.secondary")

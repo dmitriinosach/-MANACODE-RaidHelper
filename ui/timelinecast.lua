@@ -4,6 +4,7 @@ local floor = math.floor
 local max = math.max
 local tconcat = table.concat
 local MAX_TARGETS = 6
+local HITS_SHOW = 8
 local LABEL_GAP = 2
 local LABEL_PAD = 3
 local TC = {}
@@ -64,6 +65,28 @@ local function Parts(tg, bare)
     if tg.kick then out[#out + 1] = format(T("tl.cast.kick"), tg.kick) end
     return tconcat(out, ", ")
 end
+local function Values(list)
+    local out = {}
+    for i = 1, math.min(#list, HITS_SHOW) do
+        local h = list[i]
+        out[i] = h.crit and (ns.Kit.Hex("sem.pick") .. Num(h.a) .. "|r") or Num(h.a)
+    end
+    if #list > HITS_SHOW then out[#out + 1] = "..." end
+    return tconcat(out, " / ")
+end
+function TC.Hits(tg)
+    local hits = tg.hits
+    if not hits or #hits < 2 then return nil end
+    local direct, ticks = {}, {}
+    for i = 1, #hits do
+        local list = hits[i].tick and ticks or direct
+        list[#list + 1] = hits[i]
+    end
+    if #ticks == 0 then return format(T("tl.cast.h.hits"), #direct, Values(direct)) end
+    if #direct == 0 then return format(T("tl.cast.h.ticks"), #ticks, Values(ticks)) end
+    if #direct == 1 then return format(T("tl.cast.h.both"), Values(direct), #ticks, Values(ticks)) end
+    return format(T("tl.cast.h.hits"), #direct, Values(direct)) .. "; " .. format(T("tl.cast.h.ticks"), #ticks, Values(ticks))
+end
 function TC.Target(tg)
     local right, tone
     local mid = {}
@@ -83,6 +106,8 @@ function TC.Target(tg)
         mid[#mid + 1] = format(T("tl.cast.t.crits"), tg.crit)
     end
     local extra = {}
+    local hits = TC.Hits(tg)
+    if hits then extra[#extra + 1] = hits end
     if tg.aura then
         local key
         if tg.auraTo then key = tg.refresh and "tl.cast.aura.new" or "tl.cast.aura"
@@ -153,6 +178,8 @@ function TC.Tip(lines, it, who)
             if text ~= "" then
                 lines[#lines + 1] = { format(T("tl.cast.target"), tg.name or "?", text), "text.secondary", gap }
                 gap = false
+                local hits = TC.Hits(tg)
+                if hits then Sub(lines, hits) end
             end
         end
     end

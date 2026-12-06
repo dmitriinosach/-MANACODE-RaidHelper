@@ -93,7 +93,7 @@ local function Main(slot, x, g, GetBlock, GetBar, XOf, stop)
         local x0, x1 = max(x, g.left), min(XOf(slot.at + slot.dur), g.right, stop)
         if x1 > x0 then
             bar = GetBar()
-            ns.Kit.Shade(bar, it.cut and "sem.castCut" or "sem.castBar")
+            ns.Kit.Shade(bar, it.cut and "sem.deathLine" or "sem.castBar")
             bar:ClearAllPoints()
             bar:SetPoint("TOPLEFT", bar:GetParent(), "TOPLEFT", x0, -g.mainTop)
             bar:SetWidth(x1 - x0)

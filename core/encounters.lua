@@ -985,6 +985,13 @@ local function Dealt(dealt, sub, swing, a1, a2, n, crit)
         if crit then r.dc = r.dc + 1 end
     end
 end
+local function SnapHas(list, who)
+    if type(list) ~= "string" or list == "" then return false end
+    for name in list:gmatch("[^,]+") do
+        if name == who then return true end
+    end
+    return false
+end
 local function DealtTo(map, dst, key, id, n, crit)
     local by = map[dst or "?"]
     if not by then
@@ -1017,7 +1024,7 @@ local function BuildTimeline(fight, who, idx)
     local out = { boss = {}, casts = {}, auras = {}, taken = {}, healed = {},
                   hp = {}, deaths = {}, marks = {}, dmgDone = 0, healDone = 0,
                   dmgSec = {}, healSec = {}, goodSec = {}, hitSec = {}, critSec = {}, hHitSec = {}, hCritSec = {},
-                  dealt = {}, dealtTo = {}, healTo = {}, applied = {} }
+                  dealt = {}, dealtTo = {}, healTo = {}, applied = {}, spellHits = {}, snap = {} }
     if #idx.segs == 0 then return out end
     local from = Encounters.Lead(fight)
     local to = Encounters.Tail(fight)
@@ -1055,6 +1062,17 @@ local function BuildTimeline(fight, who, idx)
         if ts and ts >= from and ts <= to then
             if sub == "FW_MARK" and ns.DevMarks then
                 out.marks[#out.marks + 1] = { t = ts, label = ns.DevMarks.Line(a1, a2) }
+            elseif sub == "FW_BUFFSNAP" then
+                local id = tonumber(a1)
+                if id and SnapHas(a2, who) then
+                    out.snap[id] = true
+                    local name = ns.SpellName(id)
+                    if not openAura[name] then
+                        openAura[name] = { t = ts, label = name, id = id, src = who, kind = "buff", snap = true }
+                    end
+                elseif id and SnapHas(a3, who) then
+                    out.snap[id] = false
+                end
             end
             local done = ns.CastGcd.Feed(starts, ts, sub, srcName, dstName, a1, a2)
             if not done and srcName == who then done = ns.CastGcd.Hit(starts, ts, sub, a1, a2) end
@@ -1088,6 +1106,8 @@ local function BuildTimeline(fight, who, idx)
             elseif srcName == who then
                 if sub == "SPELL_CAST_SUCCESS" then
                     local it = { t = ts, label = tostring(a2 or a1), kind = "cast", id = a1 }
+                    it.dstId = dstGUID
+                    if dstGUID and ns.IsBossOf(fight, dstGUID) then it.dstBoss = true end
                     out.casts[#out.casts + 1] = it
                     ns.CastResult.Cast(cast, it, dstName)
                     ns.CastGcd.Success(starts, it)
@@ -1097,7 +1117,8 @@ local function BuildTimeline(fight, who, idx)
                 local akey = tostring(a2 or a1) .. "" .. dstGUID
                 if sub == "SPELL_AURA_APPLIED" or sub == "SPELL_AURA_REFRESH" then
                     if not openApplied[akey] then
-                        openApplied[akey] = { t = ts, label = tostring(a2 or a1), id = a1, dst = dstName, kind = "applied" }
+                        openApplied[akey] = { t = ts, label = tostring(a2 or a1), id = a1, dst = dstName, kind = "applied",
+                                              dstId = dstGUID, dstBoss = ns.IsBossOf(fight, dstGUID) or nil }
                     end
                 elseif sub == "SPELL_AURA_REMOVED" and openApplied[akey] then
                     openApplied[akey].to = ts
@@ -1118,6 +1139,16 @@ local function BuildTimeline(fight, who, idx)
                         PerSec(out.goodSec, ts - fight.from, n - max(0, tonumber(swing and a2 or a5) or 0))
                     end
                     Dealt(out.dealt, sub, swing, a1, a2, n, swing and a7 or a10)
+                    if not swing then
+                        local key2 = type(a2) == "string" and a2 or tostring(a1)
+                        local list = out.spellHits[key2]
+                        if not list then
+                            list = {}
+                            out.spellHits[key2] = list
+                        end
+                        list[#list + 1] = { t = ts, a = n, c = a10 and true or nil, d = dstName, g = dstGUID,
+                                            p = sub == "SPELL_PERIODIC_DAMAGE" or nil }
+                    end
                     DealtTo(out.dealtTo, dstName, swing and ns.Totals.MELEE_KEY or (type(a2) == "string" and a2 or tostring(a1)),
                         not swing and a1 or nil, n, swing and a7 or a10)
                 elseif MISSED_SUBS[sub] then
