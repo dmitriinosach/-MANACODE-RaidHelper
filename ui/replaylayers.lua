@@ -727,6 +727,7 @@ function V.Adds(scene, t, out)
                     out.ccN[n], out.add[n] = cnt, a
                 end
                 if out.k then out.k[n], out.rim[n] = a.big or 1, a.rim or false end
+                if out.ping then out.ping[n] = Layers.AddPing(a, t) or false end
                 if out.boss then
                     out.boss[n] = a.boss and a.name or false
                     out.ghost[n], out.dusk[n] = false, false

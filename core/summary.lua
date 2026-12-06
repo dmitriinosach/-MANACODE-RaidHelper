@@ -132,7 +132,8 @@ local function NewSummary(fight, def)
                     role = "dps", badges = {}, deathAt = {}, deathInfo = {}, recent = {},
                     hits = {}, mcCasts = {}, swingN = 0, swingDmg = 0,
                     targetDmg = {}, casts = {}, chased = {}, taunts = 0, npcTaken = 0, tankCasts = 0,
-                    absorb = 0, dmgBy = {}, healBy = {}, petBy = {}, healIn = 0, hurtT = -1e9 }
+                    absorb = 0, dmgBy = {}, healBy = {}, petBy = {}, dmgTo = {}, healTo = {}, healIn = 0,
+                    hurtT = -1e9 }
         for i = 1, #s.badges do
             p.badges[i] = { n = 0, hits = 0, amount = 0, times = {}, cleansed = 0, notes = {}, max = 0 }
         end
@@ -686,6 +687,7 @@ local function Build(fight)
                     elseif p and not dst and dstFlags and (band(dstFlags, F_HOSTILE) > 0
                         or (fight.boss == ns.ENC.dummy and dstBoss)) then
                         p.dmg = p.dmg + amount
+                        p.dmgTo[dstName or "?"] = (p.dmgTo[dstName or "?"] or 0) + amount
                         ns.Totals.Act(tt, ts, sub)
                         ns.Totals.Damage(p, srcName ~= who, srcName, swing, a1, a2, amount, swing and a7 or a10)
                         Acc.DamageTo(s, p, who, dstName, dstKey, amount, srcName, swing, a2, swing and a7 or a10,
@@ -776,7 +778,10 @@ local function Build(fight)
                     end
                     if p and dstFlags and band(dstFlags, F_HOSTILE) == 0 then
                         local eff = (tonumber(a4) or 0) - (tonumber(a5) or 0)
-                        if eff > 0 then p.heal = p.heal + eff end
+                        if eff > 0 then
+                            p.heal = p.heal + eff
+                            p.healTo[dstName or "?"] = (p.healTo[dstName or "?"] or 0) + eff
+                        end
                         ns.Totals.Heal(p, a1, a2, eff, a7)
                         if eff > 0 and s.healTo and dstKey and s.healTo[dstKey] then
                             Acc.HealTo(s, who, dstKey, tostring(a2), eff)

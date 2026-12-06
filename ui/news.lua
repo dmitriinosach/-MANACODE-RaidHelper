@@ -36,7 +36,80 @@ local function Shown(list)
     end
     return out
 end
+function View.RotFight()
+    local Tree, Store = ns.FightTree, ns.Store
+    if not (Tree and Store) then return nil end
+    local raids = Tree.Get()
+    for i = 1, #raids do
+        local raid, wipe = raids[i], nil
+        if not raid.party then
+            for k = 1, #raid.encs do
+                local list = raid.encs[k].fights
+                for n = #list, 1, -1 do
+                    local f = list[n]
+                    if f.mates ~= false and not Store.Bare(f) then
+                        if f.killed then return f end
+                        wipe = wipe or f
+                    end
+                end
+            end
+        end
+        if wipe then return wipe end
+    end
+    return nil
+end
+function View.RotWho(s, f)
+    local me, best = UnitName("player"), {}
+    local list = s and s.players or {}
+    for i = 1, #list do
+        local p = list[i]
+        local cur = best[p.role]
+        if (p.role == "dps" or p.role == "tank") and f.players[p.name]
+            and (not cur or (cur.name ~= me and (p.name == me or (p.dmg or 0) > (cur.dmg or 0)))) then
+            best[p.role] = p
+        end
+    end
+    local p = best.dps or best.tank
+    return p and p.name or nil
+end
+local rotOn = false
+local function ShowRot(f)
+    local TL, Shell = ns.Timeline, ns.Shell
+    if not (TL and Shell and ns.Summary) then return end
+    if Shell.Current() ~= "log" then Shell.Open("log") end
+    if TL.SetMode then TL.SetMode("rot") end
+    TL.ShowFight(f)
+    ns.Summary.Of(f, function(s)
+        local who = View.RotWho(s, f)
+        local now, cur = TL.View()
+        if who and now == f and not cur then TL.SelectPlayer(who) end
+    end)
+end
+local function RotPick()
+    local E = ns.Encounters
+    if not (E and ns.Timeline) then return nil end
+    if E.Ready() then
+        local f = View.RotFight()
+        return f and function()
+            rotOn = true
+            ShowRot(f)
+        end or nil
+    end
+    return function()
+        rotOn = true
+        E.Scan(function()
+            local f = rotOn and View.RotFight()
+            if f then ShowRot(f) end
+        end)
+    end
+end
 local SPOTS = {
+    ["log.rot"] = { pick = RotPick, stay = true,
+                    close = function() rotOn = false end,
+                    find = function()
+                        local RV = ns.RotationView
+                        return rotOn and RV and RV.IsShown() and RV.Frame and RV.Frame() or nil
+                    end },
     ["set.notify"] = { page = "settings", cat = "notify", sec = "notify" },
     ["set.show"] = { page = "settings", cat = "parse", sec = "show" },
     ["set.flasks"] = { page = "settings", cat = "flasks", sec = "state" },
@@ -122,6 +195,7 @@ local function Prepare(spot, page)
 end
 local function Ready(spot)
     if spot.can and not spot.can() then return false end
+    if spot.pick then return true end
     if spot.cat then return ns.Settings ~= nil end
     if spot.page or spot.open then return true end
     return #View.Find(spot) > 0
@@ -156,8 +230,10 @@ function View.Steps(where, head)
         local spot = SPOTS[s.spot]
         if s.where == where and spot and Has(s) and Ready(spot) then
             local page = spot.page or (spot.cat and "settings") or (spot.here and here) or nil
-            list[#list + 1] = { key = s.spot, title = ns.T(s.title), text = ns.T(s.text),
-                                action = (page or spot.open) and function() Prepare(spot, page) end or nil,
+            local action = (page or spot.open) and function() Prepare(spot, page) end or nil
+            if spot.pick then action = spot.pick() end
+            list[#list + 1] = { key = s.spot, title = ns.T(s.title), text = ns.T(s.text), action = action,
+                                stay = action and spot.stay or nil,
                                 leave = spot.close,
                                 target = function() return View.Find(spot) end }
         end
@@ -172,8 +248,9 @@ function View.Start()
     local ui = ns.GetDB().settings.ui
     local cat = type(ui) == "table" and ui.setCat or nil
     local steps = View.Steps("shell", true)
-    return KT.Start(Shell.Frame(), steps, { id = ID, dim = true, width = W, strata = "DIALOG", onFinish = function()
+    return KT.Start(Shell.Frame(), steps, { id = ID, dim = true, width = W, strata = "DIALOG", onFinish = function(how, index)
         News.Seen()
+        if how == "done" and steps[index] and steps[index].stay then return end
         local S = ns.Settings
         if cat and S and S.Current() ~= cat then S.Select(cat) end
         if type(ui) == "table" then ui.setCat = cat end

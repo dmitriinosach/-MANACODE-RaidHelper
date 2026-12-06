@@ -48,9 +48,13 @@ end
 function B.On()
     return UI().tlView == "brief"
 end
-function B.Toggle()
-    local ui = UI()
-    ui.tlView = (ui.tlView ~= "brief") and "brief" or nil
+function B.Mode()
+    local v = UI().tlView
+    if v == "brief" or v == "full" then return v end
+    return "rot"
+end
+function B.SetMode(mode)
+    UI().tlView = mode
 end
 function B.Window(data, lead, tail)
     return ns.TimelineBriefData.Window(data, lead, tail)

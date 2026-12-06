@@ -41,7 +41,7 @@ local strips, stripData, dots, figs, deathTex = {}, {}, {}, {}, {}
 local order, depth = {}, {}
 local afigs, all = {}, {}
 local addList = { x = {}, y = {}, icon = {}, chase = {}, hp = {}, debuff = {}, boss = {}, ghost = {}, dusk = {},
-                  cc1 = {}, cc2 = {}, cc3 = {}, ccN = {}, add = {}, k = {}, rim = {} }
+                  cc1 = {}, cc2 = {}, cc3 = {}, ccN = {}, add = {}, k = {}, rim = {}, ping = {} }
 local addState = { dead = false, hp = 1, stale = false, speed = 0, vis = true, ghost = false, hpOk = false }
 Figs.BindAdds(afigs)
 local Clamp = RD.Clamp
@@ -216,11 +216,13 @@ local function PlaceAdds(scene, base, elapsed)
                 DrawFigure(fig, addState, sx, sy, scale, min(1, cam.tilt * kz), elapsed, total)
                 LayersView.AddDebuff(fig, addList.debuff[j], addList.cc1[j], addList.cc2[j], addList.cc3[j], addList.ccN[j])
                 fig.ccAdd = addList.add[j]
+                Figs.Ping(fig, addList.ping[j])
                 depth[total] = sy
             else
                 HideFigure(fig)
                 LayersView.AddDebuff(fig, false)
                 fig.ccAdd = nil
+                Figs.Ping(fig, false)
                 depth[total] = -HUGE
                 hidden = hidden + 1
             end

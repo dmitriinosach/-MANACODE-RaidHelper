@@ -60,7 +60,7 @@ function Filter.Keep(sub, srcGUID, srcName, dstGUID, dstName, spellId, auraType,
     end
     if AURAS[sub] and auraType == "BUFF" and srcGUID ~= nil and srcGUID == dstGUID
         and ns.recProcs[spellId] ~= nil then
-        return false
+        return sub == "SPELL_AURA_APPLIED" or sub == "SPELL_AURA_REMOVED"
     end
     return true
 end

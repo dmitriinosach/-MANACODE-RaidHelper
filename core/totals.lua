@@ -8,10 +8,13 @@ local F_PLAYER = ns.F.PLAYER
 local IDLE = 10
 local MELEE = 6603
 local MELEE_KEY = "#melee"
+local TO_KEEP = 8
 local Totals = {}
 ns.Totals = Totals
 Totals.MELEE = MELEE
 Totals.MELEE_KEY = MELEE_KEY
+Totals.TO_REST = "#rest"
+Totals.TO_N = "#n"
 function Totals.AbilityLine(out, id, name, amount, total)
     local icon = id and ns.Effects and ns.Effects.IconById(id)
     out[#out + 1] = { kind = "sub", left = (icon and format(GLYPH, icon) or "") .. name, v = amount,
@@ -115,6 +118,27 @@ function Totals.Heal(p, id, spell, amount, crit)
     r.n = r.n + 1
     if crit then r.c = r.c + 1 end
 end
+local function TopTo(map)
+    local list = {}
+    for name, a in pairs(map) do
+        if a > 0 then list[#list + 1] = name end
+    end
+    if #list <= TO_KEEP then return map end
+    table.sort(list, function(x, y)
+        if map[x] ~= map[y] then return map[x] > map[y] end
+        return x < y
+    end)
+    local out = { [Totals.TO_REST] = 0, [Totals.TO_N] = #list - TO_KEEP }
+    for i = 1, #list do
+        local name = list[i]
+        if i <= TO_KEEP then
+            out[name] = map[name]
+        else
+            out[Totals.TO_REST] = out[Totals.TO_REST] + map[name]
+        end
+    end
+    return out
+end
 function Totals.Finish(t, s)
     local m = t.m
     for src, amount in pairs(m.by) do
@@ -122,6 +146,7 @@ function Totals.Finish(t, s)
         if p then
             p.absorb = p.absorb + amount
             p.heal = p.heal + amount
+            for dst, a in pairs(p.healTo and m.to[src] or {}) do p.healTo[dst] = (p.healTo[dst] or 0) + a end
             for id, c in pairs(m.spells[src] or {}) do
                 local r = Row(p.healBy, ns.Absorbs.Name(m, id), id)
                 r.a = r.a + c.a
@@ -138,6 +163,10 @@ function Totals.Finish(t, s)
         idle = idle + tail
         t.gaps[#t.gaps + 1] = t.last - t.from
         t.gaps[#t.gaps + 1] = t.to - t.from
+    end
+    for i = 1, #s.players do
+        local p = s.players[i]
+        p.dmgTo, p.healTo = p.dmgTo and TopTo(p.dmgTo), p.healTo and TopTo(p.healTo)
     end
     s.idle = t.gaps
     s.combat = max(1, (t.to - t.from) - idle)

@@ -10,7 +10,6 @@ local RL = {}
 ns.ReplayLink = RL
 RL.LEAD = LEAD
 local head
-local save
 local function Clock(sec)
     local m = floor(sec / 60)
     return format("%d:%02d", m, floor(sec - m * 60))
@@ -86,35 +85,20 @@ function RL.Head(host)
     RL.SetFight(nil)
     return b
 end
-function RL.SaveHead(host)
-    local b = Kit.ToolButton(host)
-    b:SetLabel(ns.T("save.btn"))
-    b.tipTitle = ns.T("save.head")
-    b.tip = ns.T("save.tip")
-    b.onClick = function()
-        if InCombatLockdown() or UnitAffectingCombat("player") then
-            ns.Print(ns.T("save.combat"))
-            return
-        end
-        Kit.Confirm(ns.T("save.ask"), ns.T("save.btn"), function() ReloadUI() end)
+function RL.Save()
+    if InCombatLockdown() or UnitAffectingCombat("player") then
+        ns.Print(ns.T("save.combat"))
+        return
     end
-    save = b
-    if head and not head:IsShown() then b:Hide() end
-    return b
+    Kit.Confirm(ns.T("save.ask"), ns.T("save.btn"), function() ReloadUI() end)
 end
 function RL.HeadFrame()
     return head
-end
-function RL.SaveFrame()
-    return save
 end
 function RL.SetFight(f)
     if not head then return end
     head.fight = f
     if f then head:Show() else head:Hide() end
-    if save then
-        if f then save:Show() else save:Hide() end
-    end
     local bare = f and RL.Bare(f)
     if f and ns.ReplayIso and not bare then
         head:Enable()

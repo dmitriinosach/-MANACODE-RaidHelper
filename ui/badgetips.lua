@@ -315,6 +315,15 @@ function Tips.Player(p, s)
     out[#out + 1] = { kind = "foot", key = "rmb", left = T("sum.tt.foot.r") }
     return out
 end
+function Tips.Live(who, class, label, v, sec, ab, heal)
+    local out = {}
+    Head(out, who, nil, class)
+    Put(out, "row", label, Rate(v, sec, heal), Short(v))
+    local sum = 0
+    for _, r in pairs(ab or {}) do sum = sum + r.a end
+    Abilities(out, ab, nil, sum, nil)
+    return out
+end
 local function Signed(sec)
     if sec <= -1 then return "-" .. Clock(-sec) end
     return Clock(max(0, sec))

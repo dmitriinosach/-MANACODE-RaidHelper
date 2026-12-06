@@ -30,12 +30,15 @@ local FNV_LOW = 403
 local FNV_HIGH = 16777216
 local FLAT = { "mode", "gp", "wipe", "step", "ep", "epwipe", "epstep", "dkp", "dkpwipe", "dkpstep", "short",
     "roll", "rollwipe", "rollstep" }
+local SUM_ORDER = { "gp", "wipe", "step", "ep", "epwipe", "epstep", "dkp", "dkpwipe", "dkpstep", "roll", "rollwipe",
+    "rollstep" }
 local THR_ORDER = { "dps", "melee", "ranged", "min", "yd", "pts" }
 local PER = ns.Penalties.PER
 local ORDER = {}
 for i = 1, #FLAT do ORDER[#ORDER + 1] = FLAT[i] end
 for _, d in ipairs(ns.Penalties.DIFFS) do
     ORDER[#ORDER + 1] = "on." .. d
+    for i = 1, #SUM_ORDER do ORDER[#ORDER + 1] = SUM_ORDER[i] .. "." .. d end
     for i = 1, #THR_ORDER do ORDER[#ORDER + 1] = THR_ORDER[i] .. "." .. d end
 end
 local RSET = {}
@@ -469,7 +472,7 @@ function GPGuild.FromActive()
                 local r = byDiff[per[2]][key]
                 now = r and r[per[1]]
                 was = ns.Penalties.Default(base, per[1], per[2])
-            else
+            elseif not NUMS[f] then
                 local r = byDiff[ns.Penalties.DIFFS[1]][key]
                 now, was = r and Field(r, f), Field(base, f)
             end

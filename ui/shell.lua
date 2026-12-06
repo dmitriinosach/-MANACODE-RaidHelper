@@ -470,6 +470,7 @@ function LayoutTabs()
                 e.part.onClick = Click
             end
             e.part.tipTitle = Label(e)
+            e.part.tip = e.def.tip and e.def.tip() or nil
             pages[#pages + 1] = e.part
         elseif not e.tab and not e.def.tabless then
             e.tab = Kit.Tab(frame, e.def.icon, ICON)

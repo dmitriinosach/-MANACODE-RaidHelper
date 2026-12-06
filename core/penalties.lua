@@ -50,6 +50,7 @@ local PER = {}
 for i = 1, #DIFFS do
     PER["on." .. DIFFS[i]] = { "on", DIFFS[i] }
     for f in pairs(THR_FIELDS) do PER[f .. "." .. DIFFS[i]] = { f, DIFFS[i] } end
+    for f in pairs(NUMS) do PER[f .. "." .. DIFFS[i]] = { f, DIFFS[i] } end
 end
 local Penalties = {}
 ns.Penalties = Penalties
@@ -104,6 +105,13 @@ local function Merge(base, over, d)
         for i = 1, #lim do
             local v = r[lim[i].f .. "." .. d]
             if v ~= nil then r[lim[i].f] = v end
+        end
+        for f in pairs(NUMS) do
+            local k = f .. "." .. d
+            if rawget(r, k) ~= nil or rawget(r, f) == nil then
+                local v = r[k]
+                if v ~= nil then r[f] = v end
+            end
         end
         r.diff = d
     else
@@ -213,8 +221,20 @@ for sys, f in pairs(SYS) do
 end
 local ROLLF = {}
 for _, name in pairs(SYS.roll) do ROLLF[name] = true end
+local function SumWas(rule, over, f, d)
+    local v = over and over[f]
+    if v == nil then v = Default(rule, f, d) end
+    local alt = ALT[f]
+    if v == nil and alt then
+        v = over and over[alt .. "." .. d]
+        if v == nil then v = SumWas(rule, over, alt, d) end
+        if ROLLF[f] then v = RollOf(v) end
+    end
+    return v
+end
 local function Was(rule, field, over)
     local per = PER[field]
+    if per and NUMS[per[1]] then return SumWas(rule, over, per[1], per[2]) end
     if per then return Default(rule, per[1], per[2]) end
     if field == "on" then return rule.on ~= false end
     if field == "mode" then return rule.mode or "each" end
@@ -239,14 +259,15 @@ function Penalties.Set(key, field, value, d)
     if not base then return false end
     local limit = IsLimit(base, field)
     if not FIELDS[field] and not limit then return false end
+    local num = NUMS[field] or limit
     if field == "on" then value = value and true or false end
-    if field == "on" or limit then field = field .. "." .. DiffOk(d or Penalties.EditDiff()) end
+    if field == "on" or num then field = field .. "." .. DiffOk(d or Penalties.EditDiff()) end
     if field == "mode" and not MODES[value] then return false end
     if field == "short" then
         value = ShortText(value)
         if value == "" then value = nil end
     end
-    if (NUMS[field] or limit) and value ~= nil then
+    if num and value ~= nil then
         if type(value) ~= "number" then return false end
         value = math.max(0, floor(value + 0.5))
     end
@@ -817,7 +838,7 @@ local function Compute(s, fight, sys)
         end
         if first and not first.bumped then
             local orig = Find(BaseRules(), rule.key)
-            local base = tonumber(orig and orig.gp) or 0
+            local base = tonumber(orig and Default(orig, "gp", rule.diff)) or 0
             first.n = base > 0 and floor(rule.firstGp * sum / base + 0.5) or rule.firstGp
         end
         for i = 1, #hits do

@@ -472,6 +472,31 @@ local function Put(tex, fig, w, h, x, y)
     tex:SetHeight(max(1, h))
     tex:SetPoint("CENTER", fig, "CENTER", x, y)
 end
+local PING = { period = 1, k0 = 1.2, k1 = 3.4, a = 0.95 }
+function Figs.Ping(fig, age)
+    local tex = fig.ping
+    if not age then
+        if tex and fig.pingOn then
+            fig.pingOn = false
+            tex:Hide()
+        end
+        return
+    end
+    if not tex then
+        tex = fig:CreateTexture(nil, "BACKGROUND")
+        tex:SetTexture(ART .. "rim")
+        Kit.Tint(tex, "sem.rep.focus")
+        fig.ping = tex
+    end
+    local p = (age % PING.period) / PING.period
+    local d = (fig.w or 0) * (PING.k0 + (PING.k1 - PING.k0) * p)
+    Put(tex, fig, d, d * (fig.flat or 1), 0, 0)
+    tex:SetAlpha(PING.a * (1 - p))
+    if not fig.pingOn then
+        fig.pingOn = true
+        tex:Show()
+    end
+end
 local function Column(tex, fig, w, flat, tall, lift)
     local ry = w / 2 * flat * SIDE_RX
     if tall < 1 or ry <= 0 then return false end

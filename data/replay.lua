@@ -308,7 +308,7 @@ ns.replayData = {
         [40683] = 75879,
     },
     addDefault = "Interface\\Icons\\INV_Misc_Bone_HumanSkull_01",
-    addLook = { [36609] = { k = 1.6, rim = "sem.rep.valkyr" } },
+    addLook = { [36609] = { k = 1.6, rim = "sem.rep.valkyr" }, [36701] = { k = 1.5, rim = "sem.rep.shadow" } },
     carry = { [36609] = true },
     feed = {
         [ns.ENC.lichking] = {

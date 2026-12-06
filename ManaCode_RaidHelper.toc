@@ -3,8 +3,8 @@
 ## Notes: Raid review from the combat log.
 ## Notes-ruRU: Разбор рейда по боевому логу
 ## Author: Manacode
-## Version: 1.21.1
-## X-Date: 2026-12-03
+## Version: 1.22.0
+## X-Date: 2026-12-06
 ## X-RecFormat: 2
 ## SavedVariables: ManaCodeRaidHelperDB, ManaCodeRaidLeadDB
 ## SavedVariablesPerCharacter: ManaCodeRaidHelperChar
@@ -22,6 +22,7 @@ locale\flasks.lua
 locale\servercmd.lua
 locale\devtool.lua
 locale\threat.lua
+locale\rotationhead_names.lua
 locale\autoinvite.lua
 locale\raidep.lua
 locale\lang.lua
@@ -211,6 +212,8 @@ core\replayplatform.lua
 core\replayfeed.lua
 core\replayrare.lua
 core\tlbrief.lua
+core\rotation.lua
+core\rotationhead.lua
 core\replaymarks.lua
 core\replaybars.lua
 core\replaymech.lua
@@ -371,6 +374,10 @@ ui\deathpreview.lua
 ui\settingsitems.lua
 ui\sysopts.lua
 ui\threatview.lua
+ui\rotationtables.lua
+ui\rotationhead.lua
+ui\rotationchart.lua
+ui\rotation.lua
 ui\sumhide.lua
 ui\flasks.lua
 ui\flaskkits.lua

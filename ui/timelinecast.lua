@@ -64,6 +64,35 @@ local function Parts(tg, bare)
     if tg.kick then out[#out + 1] = format(T("tl.cast.kick"), tg.kick) end
     return tconcat(out, ", ")
 end
+function TC.Target(tg)
+    local right, tone
+    local mid = {}
+    if tg.dmg > 0 then
+        right = Num(tg.dmg)
+    elseif tg.heal > 0 then
+        right = Num(max(0, tg.heal - tg.over))
+        if tg.over > 0 then mid[#mid + 1] = format(T("tl.cast.t.over"), Num(tg.over)) end
+    else
+        local how = TopMiss(tg.miss)
+        if how then right, tone = MissName(how, true), "bad" end
+    end
+    if tg.n > 1 then mid[#mid + 1] = format("x%d", tg.n) end
+    if tg.crit == 1 and tg.n == 1 then
+        mid[#mid + 1] = T("tl.cast.t.crit")
+    elseif tg.crit > 0 then
+        mid[#mid + 1] = format(T("tl.cast.t.crits"), tg.crit)
+    end
+    local extra = {}
+    if tg.aura then
+        local key
+        if tg.auraTo then key = tg.refresh and "tl.cast.aura.new" or "tl.cast.aura"
+        else key = tg.refresh and "tl.cast.aura.newopen" or "tl.cast.aura.open" end
+        extra[#extra + 1] = format(T(key), tg.aura, Sec((tg.auraTo or 0) - (tg.auraAt or 0)))
+    end
+    if tg.dispel then extra[#extra + 1] = format(T("tl.cast.dispel"), tg.dispel) end
+    if tg.kick then extra[#extra + 1] = format(T("tl.cast.kick"), tg.kick) end
+    return right, #mid > 0 and tconcat(mid, ", ") or nil, #extra > 0 and tconcat(extra, ", ") or nil, tone
+end
 local function HitText(hit)
     if hit.amount then return format(T("tl.cast.mob.hit"), Num(hit.amount)) end
     return format(T("tl.cast.mob.miss"), MissName(hit.miss))

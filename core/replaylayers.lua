@@ -44,6 +44,8 @@ local AIM_WINDOW = 5
 local ADD_AIM = 2
 local STATE_LIMIT = 4000
 local ADD_CC_LIMIT = 400
+local PING_HOLD = 3
+local PING_LIMIT = 40
 local ccSeen = {}
 local TANK_SHARE = 0.15
 local BLAST_JOIN = 0.5
@@ -633,6 +635,16 @@ local function OnAddCc(c, ts, sub, src, dstGUID, dst, s)
         open[s] = nil
     end
 end
+local function OnAddTaunt(c, ts, src, dstGUID, sk)
+    local add = dstGUID and sk and c.taunts[sk] and src and c.byK[src] and c.addBy[dstGUID]
+    if not add then return end
+    local P = add.pingT
+    if not P then
+        P = {}
+        add.pingT = P
+    end
+    if #P < PING_LIMIT then P[#P + 1] = ts end
+end
 local function OnRage(c, ts, sub, guid, sk)
     if not (sk and c.rage[sk]) then return end
     local L = c.L
@@ -697,7 +709,10 @@ local function Dispatch(c, ts, sub, srcGUID, src, srcFlags, dstGUID, dst, dstFla
         OnGone(c, ts, sub, srcKey, a1)
         OnPlatform(c, ts, sub, srcKey, a1)
         OnPoolCast(c, ts, sub, sk, srcKey, srcGUID)
-        if sub == "SPELL_CAST_SUCCESS" then OnMelee(c, ts, srcGUID, srcKey, dst, sk) end
+        if sub == "SPELL_CAST_SUCCESS" then
+            OnMelee(c, ts, srcGUID, srcKey, dst, sk)
+            OnAddTaunt(c, ts, src, dstGUID, sk)
+        end
     elseif sub == "SPELL_MISSED" then
         OnAim(c, ts, dst, sk)
         OnAimHit(c, ts, sub, srcGUID, dst, sk)
@@ -1559,6 +1574,16 @@ function Layers.AddDebuff(add, t)
         on = add.debOn[i]
     end
     return on and add.debId or nil
+end
+function Layers.AddPing(add, t)
+    local at = add.big and add.from <= t and add.from or nil
+    local P = add.pingT
+    for i = 1, P and #P or 0 do
+        if P[i] > t then break end
+        at = max(at or P[i], P[i])
+    end
+    if at and t - at < PING_HOLD then return t - at end
+    return nil
 end
 local ccByKey, ccByName
 function Layers.AddCcIndex(sk, name)

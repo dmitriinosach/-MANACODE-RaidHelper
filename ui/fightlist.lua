@@ -256,7 +256,12 @@ local function NewRow(parent, kind, w, h)
 end
 local Redraw, Toggle
 local function Open(f)
-    if ns.Timeline and ns.Timeline.ShowFight then ns.Timeline.ShowFight(f) end
+    local TL = ns.Timeline
+    if TL and TL.PickFight then
+        TL.PickFight(f)
+    elseif TL and TL.ShowFight then
+        TL.ShowFight(f)
+    end
 end
 local function WipesEnter(self)
     local row = self.row
@@ -1039,9 +1044,10 @@ local function AttachNav(host, title, status)
     title:SetWordWrap(false)
     title:SetJustifyH("LEFT")
     tools = Kit.ToolBar(host, "LEFT", title, "LEFT", K.WIDTH, 0)
+    if ns.Timeline and ns.Timeline.ViewHead then tools:Add(ns.Timeline.ViewHead(host)) end
     tools:Add(ns.ReplayLink.Head(host))
-    if not ns.ReadOnly then tools:Add(ns.ReplayLink.SaveHead(host)) end
     if ns.ThreatView then tools:Add(ns.ThreatView.Head(host)) end
+    if ns.RotationView and ns.RotationView.Head then tools:Add(ns.RotationView.Head(host)) end
     if ns.SumSide then tools:Add(ns.SumSide.Head(host)) end
     if ns.SumHide then ns.SumHide.Head(host) end
     if status then status:SetPoint("LEFT", tools.tail, "RIGHT", K.NAVGAP, 0) end

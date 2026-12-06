@@ -78,7 +78,8 @@ local frame, canvas, ruler, overlay, statusText, titleText, bareNote, noneNote
 local toolBar
 local fxOpen = false
 local onTimeline = false
-local viewBtn
+local viewHead
+local SyncView, ApplyMode
 local RowsOf, RowPlan
 local detailAnchor
 local lastBounds
@@ -1098,6 +1099,7 @@ local function RedrawNow()
     NoneNote()
     if not player and ns.SummaryView and ns.SummaryView.IsShown() then return end
     if ns.ThreatView and ns.ThreatView.IsShown() then return end
+    if ns.RotationView and ns.RotationView.IsShown() then return end
     local p0 = ns.Prof.on and debugprofilestop()
     ReleaseAll()
     Tracks.HideHeads()
@@ -1173,23 +1175,21 @@ function SelectPlayer(name, keep)
     if ns.ThreatView then ns.ThreatView.Hide() end
     if ns.SummaryView then ns.SummaryView.Hide() end
     if ns.MapView then ns.MapView.SetPlayer(fight, name) end
-    SetOnTimeline(true)
-    ruler:Show()
-    canvas:GetParent():Show()
     player, data = name, nil
     hitRows, healRows = {}, {}
     if ns.EffectPanel then ns.EffectPanel.SetSource(fight, name, nil) end
     BuildAuraRows()
     SetTitle(format("%s — %s", ns.EncName(fight.boss), name))
     TL.RefreshLists()
-    Redraw()
+    ApplyMode()
     if ns.Store.Bare(fight) then return end
-    statusText:SetText(ns.T("tl.loading"))
+    if TL.Mode() ~= "rot" then statusText:SetText(ns.T("tl.loading")) end
     local want = fight
     ns.Encounters.Timeline(fight, name, function(d)
         if not d or fight ~= want or player ~= name or parked then return end
         local p1 = ns.Prof.on and debugprofilestop()
         data = d
+        if ns.RotationView and ns.RotationView.IsShown() then ns.RotationView.SetData(fight, name, d) end
         if ns.EffectPanel then ns.EffectPanel.SetSource(fight, name, d) end
         if not keep and ns.TimelineBrief and ns.TimelineBrief.On() then
             local f0, f1 = ns.TimelineBrief.Window(d, lead, tail)
@@ -1209,7 +1209,9 @@ local function SelectFight(f)
     player, data, parked = nil, nil, false
     hitRows, healRows = {}, {}
     if ns.TimelineGcd and ns.TimelineGcd.Release then ns.TimelineGcd.Release() end
+    if ns.RotationView then ns.RotationView.Hide() end
     SetOnTimeline(false)
+    SyncView()
     BuildAuraRows()
     SetTitle(ns.FightList and ns.FightList.Title(f) or ns.EncName(f.boss))
     if ns.MapView then ns.MapView.SetFight(f) end
@@ -1297,6 +1299,7 @@ local function BuildCanvas()
         end
     end
     if ns.ThreatView then ns.ThreatView.Attach(frame, clip, MARGIN, K.HEADH) end
+    if ns.RotationView then ns.RotationView.Attach(frame, clip, MARGIN, K.HEADH) end
     overlay = CreateFrame("Frame", nil, canvas)
     overlay:SetAllPoints()
     overlay:SetFrameLevel(canvas:GetFrameLevel() + 20)
@@ -1369,10 +1372,70 @@ local function BuildCanvas()
         Cursor.Hover(self, CursorCtx(), cursor)
     end))
 end
-local function SyncView()
-    if not viewBtn then return end
-    viewBtn.active = ns.TimelineBrief and ns.TimelineBrief.On() or false
-    Kit.StyleButton(viewBtn)
+function SyncView()
+    if not viewHead then return end
+    viewHead.seg:Select(TL.Mode())
+    if player then viewHead:Show() else viewHead:Hide() end
+end
+function ApplyMode()
+    local rot = TL.Mode() == "rot"
+    if rot then
+        SetOnTimeline(false)
+        ReleaseAll()
+        Tracks.HideHeads()
+        Tracks.HideHandles()
+        ruler:Hide()
+        canvas:GetParent():Hide()
+        bareNote:Hide()
+        statusText:SetText("")
+        ns.RotationView.Show(fight, player, data)
+    else
+        if ns.RotationView then ns.RotationView.Hide() end
+        SetOnTimeline(true)
+        ruler:Show()
+        canvas:GetParent():Show()
+        Redraw()
+    end
+    SyncView()
+end
+function TL.Mode()
+    local m = ns.TimelineBrief and ns.TimelineBrief.Mode() or "full"
+    if m == "rot" and not ns.RotationView then return "full" end
+    if m == "brief" and not ns.TimelineBrief then return "full" end
+    return m
+end
+function TL.ViewHead(host)
+    local f = CreateFrame("Frame", nil, host)
+    f:SetHeight(Kit.Space.tool)
+    local back = Kit.ToolButton(f)
+    back:SetLabel(ns.T("tl.btn.sum"))
+    back.tipTitle = ns.T("tl.btn.sum.tip")
+    back.onClick = function()
+        if fight then SelectFight(fight) end
+    end
+    back:SetPoint("LEFT", f, "LEFT", 0, 0)
+    local label = Kit.Str(f, "GameFontHighlightSmall")
+    Kit.Text(label, "text.secondary")
+    label:SetPoint("LEFT", back, "RIGHT", 12, 0)
+    label:SetText(ns.T("tl.view"))
+    local seg = Kit.Switch(f, function(key) TL.SetMode(key) end)
+    local cells = {}
+    for _, key in ipairs({ "full", "brief", "rot" }) do
+        cells[#cells + 1] = { key = key, label = ns.T("tl.view." .. key), tip = ns.T("tl.view." .. key .. ".tip") }
+    end
+    seg:SetCells(cells, TL.Mode())
+    f.seg, f.label = seg, label
+    f.Fit = function()
+        local w = seg:Measure(400)
+        seg:Place(w)
+        seg:ClearAllPoints()
+        seg:SetPoint("LEFT", label, "RIGHT", 6, 0)
+        f:SetWidth(back:GetWidth() + 12 + ceil(label:GetStringWidth() or 0) + 6 + w)
+    end
+    f.Fit()
+    viewHead = f
+    f:Hide()
+    return f
 end
 local function BuildTools()
     if ns.Kit.ToolBar then
@@ -1389,12 +1452,8 @@ local function BuildTools()
         end
         cfg.tipTitle = ns.T("tl.cfg")
         cfg.onClick = function(self) TL.ConfigMenu(self) end
-        viewBtn = toolBar:Add(Kit.ToolButton(frame, "HTP_FailWatchBriefToggle"))
-        viewBtn:SetLabel(ns.T("tl.cfg.brief"))
-        viewBtn.tipTitle = ns.T("tl.view.tip")
-        viewBtn.onClick = function() TL.SetBrief(not (ns.TimelineBrief and ns.TimelineBrief.On())) end
         SyncView()
-        if ns.EffectPanel then ns.EffectPanel.BindTools(cfg, viewBtn) end
+        if ns.EffectPanel then ns.EffectPanel.BindTools(cfg) end
     end
     if ns.MapView and ns.FightList and ns.FightList.PlayerArea then
         ns.MapView.SetHost(frame, ns.FightList.PlayerArea(), ns.FightList.Cover)
@@ -1423,6 +1482,7 @@ function TL.Attach(host)
     TL.Layout()
 end
 Kit.OnFont(function()
+    if viewHead then viewHead.Fit() end
     if frame then TL.Layout() end
 end)
 function TL.Redraw()
@@ -1467,10 +1527,13 @@ end
 function TL.PanelOpen()
     return fxOpen
 end
-function TL.SetBrief(on)
+function TL.SetMode(mode)
     local brief = ns.TimelineBrief
-    if not brief or brief.On() == on then return end
-    brief.Toggle()
+    if not brief or TL.Mode() == mode then
+        SyncView()
+        return
+    end
+    brief.SetMode(mode)
     trackScroll = 0
     if fight then
         viewFrom, viewTo = lead, tail
@@ -1479,8 +1542,16 @@ function TL.SetBrief(on)
             if f0 and f1 then viewFrom, viewTo = f0, f1 end
         end
     end
-    SyncView()
-    TL.Redraw()
+    if fight and player then
+        BuildAuraRows()
+        BuildAmountRows()
+        ApplyMode()
+    else
+        SyncView()
+    end
+end
+function TL.SetBrief(on)
+    TL.SetMode(on and "brief" or "full")
 end
 function TL.ToggleShowAll()
     Rows.SetShowAll(not Rows.ShowAll())
@@ -1587,7 +1658,9 @@ function TL.ShowRaid(raid)
     noneNote:Hide()
     if ns.ThreatView then ns.ThreatView.Hide() end
     if ns.SummaryView then ns.SummaryView.Hide() end
+    if ns.RotationView then ns.RotationView.Hide() end
     SetOnTimeline(false)
+    SyncView()
     ReleaseAll()
     ruler:Hide()
     canvas:GetParent():Hide()
@@ -1616,6 +1689,13 @@ end
 function TL.ShowFight(f)
     if frame and f then SelectFight(f) end
 end
+function TL.PickFight(f)
+    if not (frame and f) then return end
+    local keep = player
+    if keep and f == fight then keep = nil end
+    SelectFight(f)
+    if keep and f.players and f.players[keep] then SelectPlayer(keep) end
+end
 local threatBack
 function TL.ShowThreat(f)
     if not (frame and f and ns.ThreatView) then return end
@@ -1625,7 +1705,9 @@ function TL.ShowThreat(f)
     hitRows, healRows = {}, {}
     if ns.SummaryView then ns.SummaryView.Hide() end
     if ns.RaidSummaryView then ns.RaidSummaryView.Hide() end
+    if ns.RotationView then ns.RotationView.Hide() end
     SetOnTimeline(false)
+    SyncView()
     ReleaseAll()
     ruler:Hide()
     canvas:GetParent():Hide()

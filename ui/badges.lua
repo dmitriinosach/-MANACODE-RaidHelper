@@ -1339,6 +1339,8 @@ local function NewWideRow(f, k)
     row.name:SetHeight(LH(f))
     row.name:SetJustifyH("LEFT")
     row.name:SetWordWrap(false)
+    row.lead = row:CreateTexture(nil, "ARTWORK")
+    row.lead:Hide()
     row.cells, row.icons, row.counts, row.hits = {}, {}, {}, {}
     if k == 0 then
         row.isHead, row.arrows, row.colTex, row.wide = true, {}, {}, f
@@ -1462,7 +1464,9 @@ local function WideColumns(f, width)
         f.slotW[i] = SlotWidth(f, i)
         if f.slotW[i] > 0 then used = used + f.slotW[i] + WIDE_GAP end
     end
-    for r = 1, #f.list do name = max(name, TextW(f, f.list[r].who or "")) end
+    for r = 1, #f.list do
+        name = max(name, TextW(f, f.list[r].who or "") + (f.list[r].icon and LH(f) + 1 or 0))
+    end
     if f.total then name = max(name, TextW(f, format(ns.T("sum.w.total"), f.total))) end
     f.needW = ceil(6 + (f.rowR or ROW_R) + 4 + 2 + used - COLGAP + NAMEGAP + name)
     f.fold = false
@@ -1482,7 +1486,21 @@ local function WideColumns(f, width)
     WideFold(f)
 end
 local function WideRow(row, e, f)
-    row.name:SetPoint("LEFT", (e and e.sub) and WIDE_INDENT or 4, 0)
+    local x = (e and e.sub) and WIDE_INDENT or 4
+    if e and e.icon then
+        local size = LH(f) - 2
+        row.lead:SetTexture(e.icon)
+        row.lead:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        row.lead:SetWidth(size)
+        row.lead:SetHeight(size)
+        row.lead:ClearAllPoints()
+        row.lead:SetPoint("LEFT", x, 0)
+        row.lead:Show()
+        x = x + size + 3
+    else
+        row.lead:Hide()
+    end
+    row.name:SetPoint("LEFT", x, 0)
     for c = 1, #f.cols do
         row.cells[c]:SetText(e and e.cells and e.cells[c] or "")
         ns.Kit.Tone(row.cells[c], e and e.tones and e.tones[c] or "text.bright")

@@ -50,7 +50,7 @@ function Absorbs.Known(id)
     return id ~= nil and SPELLS[id] ~= nil
 end
 function Absorbs.New()
-    return { shields = {}, heals = {}, learned = {}, queued = {}, passive = {}, hints = {}, by = {}, spells = {},
+    return { shields = {}, heals = {}, learned = {}, queued = {}, passive = {}, hints = {}, by = {}, to = {}, spells = {},
              names = {} }
 end
 local function Health(m, name)
@@ -152,9 +152,15 @@ function Absorbs.Heal(m, ts, src, dst, amount)
         h.ts, h.amount = ts, amount
     end
 end
-local function Credit(m, src, id, amount)
+local function Credit(m, src, id, amount, dst)
     if amount <= 0 then return end
     m.by[src] = (m.by[src] or 0) + amount
+    local to = m.to[src]
+    if not to then
+        to = {}
+        m.to[src] = to
+    end
+    to[dst] = (to[dst] or 0) + amount
     local list = m.spells[src]
     if not list then
         list = {}
@@ -301,17 +307,17 @@ function Absorbs.Hit(m, ts, dst, school, amountHit, absorbed)
         if amount >= absorbed then
             sh.amount = amount - absorbed
             sh.full = nil
-            Credit(m, pSrc[i], pId[i], Take(m, dst, absorbed))
+            Credit(m, pSrc[i], pId[i], Take(m, dst, absorbed), dst)
             absorbed = 0
             break
         end
         if not sh.points and pId[i] ~= SOUL_LINK then
             sh.ts, sh.amount, sh.full = -1, 0, nil
         end
-        Credit(m, pSrc[i], pId[i], Take(m, dst, amount))
+        Credit(m, pSrc[i], pId[i], Take(m, dst, amount), dst)
         absorbed = absorbed - amount
     end
-    if absorbed > 0 and last then Credit(m, pSrc[last], pId[last], Take(m, dst, absorbed)) end
+    if absorbed > 0 and last then Credit(m, pSrc[last], pId[last], Take(m, dst, absorbed), dst) end
     for k = 1, n do pSh[k] = nil end
 end
 function Absorbs.Name(m, id)

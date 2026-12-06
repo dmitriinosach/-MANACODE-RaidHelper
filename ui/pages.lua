@@ -121,6 +121,14 @@ if ns.TestSet then
     ns.OnTestSet(TestNote)
 end
 if ns.ReadOnly then return end
+Shell.Register("save", {
+    label = "save.head",
+    tip = function() return ns.T("save.tip") end,
+    order = 130,
+    right = true,
+    icon = "Interface\\AddOns\\" .. ADDON .. "\\art\\panel\\save.tga",
+    go = function() ns.ReplayLink.Save() end,
+})
 Shell.Register("gpcfg", {
     label = "shell.tab.gp",
     order = 110,

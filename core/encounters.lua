@@ -962,6 +962,43 @@ local function SwingLabel(srcName)
     return string.format(ns.T("tl.swing.src"), srcName)
 end
 local CAUGHT_WIN = 1
+local function PerSec(map, sec, n)
+    if n <= 0 then return end
+    local k = floor(sec) + 1
+    map[k] = (map[k] or 0) + n
+end
+local function Dealt(dealt, sub, swing, a1, a2, n, crit)
+    local key = swing and ns.Totals.MELEE_KEY or (type(a2) == "string" and a2 or tostring(a1))
+    local r = dealt[key]
+    if not r then
+        r = { id = (not swing) and tonumber(a1) or nil, swing = swing or nil,
+              dn = 0, dc = 0, da = 0, tn = 0, tc = 0, ta = 0, miss = 0 }
+        dealt[key] = r
+    end
+    if not n then
+        r.miss = r.miss + 1
+    elseif sub:find("PERIODIC", 1, true) then
+        r.tn, r.ta = r.tn + 1, r.ta + n
+        if crit then r.tc = r.tc + 1 end
+    else
+        r.dn, r.da = r.dn + 1, r.da + n
+        if crit then r.dc = r.dc + 1 end
+    end
+end
+local function DealtTo(map, dst, key, id, n, crit)
+    local by = map[dst or "?"]
+    if not by then
+        by = {}
+        map[dst or "?"] = by
+    end
+    local r = by[key]
+    if not r then
+        r = { id = tonumber(id), a = 0, n = 0, c = 0 }
+        by[key] = r
+    end
+    r.a, r.n = r.a + n, r.n + 1
+    if crit then r.c = r.c + 1 end
+end
 local function Fold(e, miss, n, amount, over, absorbed)
     if miss then
         if miss == "ABSORB" then e.absorbed = (e.absorbed or 0) + n end
@@ -978,12 +1015,15 @@ local function ByMc(fight, srcName, srcFlags)
 end
 local function BuildTimeline(fight, who, idx)
     local out = { boss = {}, casts = {}, auras = {}, taken = {}, healed = {},
-                  hp = {}, deaths = {}, marks = {}, dmgDone = 0, healDone = 0 }
+                  hp = {}, deaths = {}, marks = {}, dmgDone = 0, healDone = 0,
+                  dmgSec = {}, healSec = {}, goodSec = {}, hitSec = {}, critSec = {}, hHitSec = {}, hCritSec = {},
+                  dealt = {}, dealtTo = {}, healTo = {}, applied = {} }
     if #idx.segs == 0 then return out end
     local from = Encounters.Lead(fight)
     local to = Encounters.Tail(fight)
     out.lead, out.tail = from, to
     local openAura = {}
+    local openApplied = {}
     local bossSeen = {}
     local fixates = ns.fixates or {}
     local chasers = {}
@@ -991,6 +1031,7 @@ local function BuildTimeline(fight, who, idx)
     local owners = {}
     local cast = ns.CastResult.New(who)
     local starts = ns.CastGcd.New(who)
+    local bossOnly = ns.Totals.BossOnly(fight.boss)
     local mine = idx.who[who] or {}
     local common = idx.common
     local mineT, commonT = ns.Index.Times(idx, mine), ns.Index.Times(idx, common)
@@ -1009,7 +1050,7 @@ local function BuildTimeline(fight, who, idx)
             break
         end
         ns.Jobs.Step()
-        local ts, sub, srcGUID, srcName, srcFlags, dstGUID, dstName, _, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10
+        local ts, sub, srcGUID, srcName, srcFlags, dstGUID, dstName, dstFlags, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10
             = ns.Index.ReadKey(idx, key, kt, 10)
         if ts and ts >= from and ts <= to then
             if sub == "FW_MARK" and ns.DevMarks then
@@ -1052,14 +1093,43 @@ local function BuildTimeline(fight, who, idx)
                     ns.CastGcd.Success(starts, it)
                 end
             end
+            if srcName == who and dstName ~= who and dstGUID and a4 == "DEBUFF" then
+                local akey = tostring(a2 or a1) .. "" .. dstGUID
+                if sub == "SPELL_AURA_APPLIED" or sub == "SPELL_AURA_REFRESH" then
+                    if not openApplied[akey] then
+                        openApplied[akey] = { t = ts, label = tostring(a2 or a1), id = a1, dst = dstName, kind = "applied" }
+                    end
+                elseif sub == "SPELL_AURA_REMOVED" and openApplied[akey] then
+                    openApplied[akey].to = ts
+                    out.applied[#out.applied + 1] = openApplied[akey]
+                    openApplied[akey] = nil
+                end
+            end
             if srcName == who and ts >= fight.from and ts <= fight.to then
                 local swing = sub:find("SWING", 1, true) ~= nil
                 if sub:find("_DAMAGE", 1, true) then
-                    out.dmgDone = out.dmgDone + (tonumber(swing and a1 or a4) or 0)
+                    local n = tonumber(swing and a1 or a4) or 0
+                    out.dmgDone = out.dmgDone + n
+                    PerSec(out.dmgSec, ts - fight.from, n)
+                    PerSec(out.hitSec, ts - fight.from, 1)
+                    if swing and a7 or a10 then PerSec(out.critSec, ts - fight.from, 1) end
+                    if dstFlags and band(dstFlags, F_HOSTILE) > 0 and not fight.players[dstName or ""]
+                        and (not bossOnly or IsBossOf(fight, dstGUID)) then
+                        PerSec(out.goodSec, ts - fight.from, n - max(0, tonumber(swing and a2 or a5) or 0))
+                    end
+                    Dealt(out.dealt, sub, swing, a1, a2, n, swing and a7 or a10)
+                    DealtTo(out.dealtTo, dstName, swing and ns.Totals.MELEE_KEY or (type(a2) == "string" and a2 or tostring(a1)),
+                        not swing and a1 or nil, n, swing and a7 or a10)
+                elseif MISSED_SUBS[sub] then
+                    Dealt(out.dealt, sub, swing, a1, a2, nil)
                 elseif sub:find("_HEAL", 1, true) then
                     local amount = tonumber(a4) or 0
                     local over = tonumber(a5) or 0
                     out.healDone = out.healDone + max(0, amount - over)
+                    PerSec(out.healSec, ts - fight.from, max(0, amount - over))
+                    PerSec(out.hHitSec, ts - fight.from, 1)
+                    if a7 then PerSec(out.hCritSec, ts - fight.from, 1) end
+                    DealtTo(out.healTo, dstName, type(a2) == "string" and a2 or tostring(a1), a1, max(0, amount - over), a7)
                 end
             end
             if dstName == who then
@@ -1153,6 +1223,10 @@ local function BuildTimeline(fight, who, idx)
     for _, open in pairs(openAura) do
         open.to = to
         out.auras[#out.auras + 1] = open
+    end
+    for _, open in pairs(openApplied) do
+        open.to = to
+        out.applied[#out.applied + 1] = open
     end
     ns.CastResult.Finish(cast, idx)
     out.cuts = ns.CastGcd.Finish(starts, to, out.casts)

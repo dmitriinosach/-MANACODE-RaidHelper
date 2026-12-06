@@ -105,20 +105,23 @@ local function BeforeFeet(lines, extra)
     while at > 1 and lines[at - 1].kind == "foot" do at = at - 1 end
     for i = #extra, 1, -1 do table.insert(lines, at, extra[i]) end
 end
-local function LiveHealTip(who, to, tanks)
-    local lines = { { kind = "head", left = who, right = Short(ns.Meter.heals[who] or 0), class = ClassOf(who) } }
-    SplitLines(lines, who, to, tanks)
-    lines[#lines + 1] = { kind = "foot", key = "lmb", left = ns.T("mini.heal.foot") }
+local function LiveTip(who, d)
+    local M = ns.Meter
+    local lines = ns.BadgeTips.Live(who, d.class, d.label, d.v, d.sec, (d.heal and M.healAb or M.whoAb)[who], d.heal)
+    if d.heal then SplitLines(lines, who, d.to, d.tanks or {}) end
+    lines[#lines + 1] = { kind = "foot", key = "lmb", left = ns.T(d.heal and "mini.heal.foot" or "mini.ab.foot") }
     return lines
 end
 function Rows.Live(out, classOf, heal, mode, tanks)
     local M = ns.Meter
     local sec = max(1, M.FightTime())
     local list, total = {}, 0
+    local label = ns.T(heal and "sum.tt.heal" or ("mini.dps." .. (mode or "good") .. ".sum"))
     for who, v in pairs(heal and M.heals or Rows.LiveBy(mode) or {}) do
         if v > 0 then
-            list[#list + 1] = { who = who, v = v, class = classOf(who), tip = heal and LiveHealTip or nil,
-                to = heal and M.healTo and M.healTo[who] or nil, tanks = heal and (tanks or {}) or nil }
+            local class = classOf(who)
+            list[#list + 1] = { who = who, v = v, class = class, tip = LiveTip, s = { v = v, sec = sec, label = label,
+                class = class, heal = heal, to = heal and M.healTo and M.healTo[who] or nil, tanks = tanks } }
             total = total + v
         end
     end
